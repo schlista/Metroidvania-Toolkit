@@ -147,6 +147,9 @@ return {
     },
 
     parry = {
+        -- False disables parry and quietly closes an open window during swim movement.
+        -- True allows the usual parry in water. Wading always keeps the land rule.
+        while_swimming = true,
         window = 0.18,              -- total parry window in seconds
         cooldown = 0.15,            -- cooldown after parry attempt
         perfect_window = 0.08,      -- first N seconds count as perfect parry
@@ -198,6 +201,15 @@ return {
                 ranged = "ranged_shot",
                 down_strike = "down_strike",
             },
+            -- Optional attack ids for swim movement only. Wading keeps the ordinary lists.
+            -- An unnamed input is dropped, including Up + Light, Down + Light and
+            -- a charged release when their own entries are absent. A counter window
+            -- uses counter if named, otherwise the plain Light or Heavy entry.
+            -- swimming = {
+            --     light = "light_1",       -- Neutral Light.
+            --     ranged = "ranged_shot",  -- Ranged, with normal directional aim.
+            --     -- Optional keys: heavy, up_light, charged, down_strike, counter.
+            -- },
             parry = {
                 counter = "counter_attack",
             },

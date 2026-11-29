@@ -45,15 +45,110 @@ function M.rect(component)
     }
 end
 
+-- One body span for the movement solver (plan GF-C D-GC-1). A hero with bone
+-- physics stands on his foot bones and ends at his head bone; his movement
+-- collider is only a small box at his waist. A dash or slide stops the foot
+-- rays (player.script keeps the setting in _bone_feet_restore), not the body.
+function M.bone_feet(ctx)
+    return ctx ~= nil and (ctx.use_bone_feet == true or ctx._bone_feet_restore == true)
+end
+
+-- Height of the root above the soles, as the solver adds it to a surface:
+-- root = surface + stand - foot_floor_adjust. Bone feet use the calibrated
+-- root-to-foot-bone distance; every other hero keeps the collider's half height.
+function M.stand(self)
+    local ctx = self._bone_physics
+    if M.bone_feet(ctx) then
+        local offset = tonumber(ctx.ground_bone_offset)
+        if not offset and ctx.offsets_ready and ctx.offsets and ctx.feet then
+            offset = tonumber(ctx.offsets[ctx.feet[1]])
+        end
+        if offset then return offset end
+    end
+    return self.collider_half_height or 60
+end
+
+-- The soles relative to the root.
+function M.bottom(self)
+    local ctx = self._bone_physics
+    local adjust = ctx and ctx.foot_floor_adjust or self.foot_floor_adjust or 0
+    return -M.stand(self) + adjust
+end
+
+local function share(value, fallback)
+    value = tonumber(value) or fallback
+    return math.max(0.1, math.min(1, value))
+end
+
+-- Posture (plan GF-C D-GC-2): a bone-physics hero who slides or curls into
+-- Compact Form keeps his soles and lowers his head to a share of his standing
+-- height (player_settings spine_physics.posture). Compact Form defaults to the
+-- share the sprite hero's compact body keeps; a hero without bone feet keeps
+-- its live collider.
+function M.posture_share(self)
+    local cfg = self._cfg or {}
+    local spine = type(cfg.spine_physics) == "table" and cfg.spine_physics or {}
+    local posture = type(spine.posture) == "table" and spine.posture or {}
+    if self._compact_active then
+        local compact = type(cfg.compact_form) == "table" and cfg.compact_form or {}
+        local reduction = math.max(0, math.min(0.9, tonumber(compact.height_reduction_ratio) or 0.45))
+        return share(posture.compact, 1 - reduction * 0.5)
+    end
+    if (self._slide_t or 0) > 0 then return share(posture.slide, 0.6) end
+    return 1
+end
+
+-- The standing head relative to the root (bone feet), whatever the posture.
+function M.standing_top(self)
+    local ctx = self._bone_physics
+    return ctx and ctx.head_offset or self.collider_half_height or 60
+end
+
+-- Where a bone-physics hero's hands grip a ledge he hangs from, relative to the
+-- root: spine_physics.posture.ledge_hands of his standing height above his
+-- soles (1 = his head bone). nil for a hero without bone feet, who keeps the
+-- movement collider's ledge window.
+function M.ledge_hands(self)
+    if not M.bone_feet(self._bone_physics) then return nil end
+    local cfg = self._cfg or {}
+    local spine = type(cfg.spine_physics) == "table" and cfg.spine_physics or {}
+    local posture = type(spine.posture) == "table" and spine.posture or {}
+    local hands = math.max(0.3, math.min(1.5, tonumber(posture.ledge_hands) or 1))
+    local bottom = M.bottom(self)
+    return bottom + (M.standing_top(self) - bottom) * hands
+end
+
 function M.top(self, component)
     local ctx = self._bone_physics
-    if not component and ctx and ctx.use_bone_feet ~= false then
+    if not component and ctx and (ctx.use_bone_feet ~= false or ctx._bone_feet_restore == true) then
         -- Spine keeps its resolved head bone; it has no sprite body component.
-        return ctx.head_offset or self.collider_half_height or 60
+        local head = ctx.head_offset or self.collider_half_height or 60
+        local posture = M.posture_share(self)
+        if posture >= 1 then return head end
+        local bottom = M.bottom(self)
+        return bottom + (head - bottom) * posture
     end
     -- The second result lets a sprite probe start inside its offset body even
     -- when a very short compact form lies entirely below the player origin.
     return M.body(component or (self._compact_active and "#co_compact" or "#co"))
+end
+
+-- Room for a bone-physics hero to rise from his posture's head to his standing
+-- head here. One-way platforms do not obstruct standing; a ray starts in the
+-- open low body, because a ray starting inside a ceiling ignores it.
+local HEADROOM_GROUPS
+function M.has_standing_headroom(self, pos)
+    pos = pos or self.pos
+    local low, high = M.top(self), M.standing_top(self)
+    if high <= low then return true end
+    HEADROOM_GROUPS = HEADROOM_GROUPS or { hash("solid"), hash("world") }
+    local reach = self.collider_half_width or 30
+    for _, sample in ipairs({ -1, 0, 1 }) do
+        local x = pos.x + sample * reach
+        if physics.raycast(vmath.vector3(x, pos.y + low - 2, pos.z or 0),
+            vmath.vector3(x, pos.y + high, pos.z or 0), HEADROOM_GROUPS) then return false end
+    end
+    return true
 end
 
 return M

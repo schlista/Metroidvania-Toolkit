@@ -1,6 +1,7 @@
 -- Designer-page metadata. Paths refer to real runtime configuration consumers.
 -- Every field is saved through the shared wizard document; previews never save.
 local Product = require "mvtk.core.product"
+local ui_text = require "developer.config.ui_text"
 local M={fields={},pages={"Camera","HUD and prompts","Map","Saves and checkpoints","Player art","Movement test","Display","Large worlds","Accessibility"}}
 local function add(page,key,title,path,kind,default,help,min,max,choices,step)
     local values; if choices then values={}; for _,v in ipairs(choices) do values[v]=true end end
@@ -44,6 +45,9 @@ end
 add(2,"hud_area_title","Area titles","hud_layout.area_title.visible","boolean",true,"Show a region's name and subtitle when the player enters it, and a landmark room's title. Pause, dialogue and locked boss arenas hold the card; an unshown card left behind is dropped.")
 add(2,"area_titles","When to show","hud_layout.area_title.mode","string","first_visit","first_visit: once per save, the first time the player enters a region; every_entry: each time the player enters it. A region's title_card in biomes.lua wins.",nil,nil,{"first_visit","every_entry"})
 add(2,"area_title_seconds","Seconds shown","hud_layout.area_title.duration","number",3,"Seconds the title card stays fully visible, not counting its fades.",0.5,10,nil,0.5)
+add(2,"hud_colors",ui_text["creator.hud_colors"],"hud_layout.colors.visible","boolean",true,ui_text["creator.hud_colors_help"])
+M.fields[#M.fields].visible_when_config = "world_colors.enabled"
+add(2,"hud_oxygen","Oxygen","hud_layout.oxygen.visible","boolean",true,"Show the breath meter when water uses oxygen. The bar turns red and pulses when the player's breath is low.")
 add(2,"hud_status_chips","Status chips","hud_layout.status_chips.visible","boolean",true,"Show each active player status and its remaining seconds; countdown pauses with the game.")
 add(2,"hud_level_xp","Level and XP","hud_layout.level_xp.visible","boolean",true,"Show the level and XP progress bar while Leveling is on.")
 add(2,"hud_weapon","Weapon","hud_layout.weapon.visible","boolean",true,"Show the equipped weapon while Weapons is on.")
@@ -102,6 +106,11 @@ add(5,"art_origin_x","Origin X (world px)","player_art.offset_x","number",0,"Spr
 add(5,"art_origin_y","Origin Y (world px)","player_art.offset_y","number",0,"Sprite center offset from the player origin in world pixels at Player Size 1.00.",-3584,3584)
 add(5,"art_body_width","Body half-width (world px)","player.collider_half_width","number",46.45158,"Player collider half-width in world pixels at Player Size 1.00.",1,896)
 add(5,"art_body_height","Body half-height (world px)","player.collider_half_height","number",59.9999575,"Player collider half-height in world pixels at Player Size 1.00.",1,896)
+add(5,"art_crouch_hurtbox","Crouch hit height share","player.crouch_hurtbox_height_share","number",0.6,"Share of standing hit height during an ordinary crouch with matching art. 1 keeps the full hit area. Movement and interactions keep the original body.",0.3,1,nil,0.01)
+add(5,"art_hurtbox_width","Hurtbox half-width (world px)","player.spine_physics.body_hurtbox.half_width","number",0,"Spine players with bone physics. 0 keeps the standard size. Enter half the width in pixels at Player Size 1.00.",0,896,nil,0.5)
+add(5,"art_hurtbox_height","Hurtbox half-height (world px)","player.spine_physics.body_hurtbox.half_height","number",0,"Spine players with bone physics. 0 keeps the standard size. Enter half the height in pixels at Player Size 1.00.",0,896,nil,0.5)
+add(5,"art_hurtbox_offset","Hurtbox centre above body bone (world px)","player.spine_physics.body_hurtbox.offset_y","number",0,"Spine players with bone physics. 0 centres the box on the body bone. Positive moves it up, negative moves it down. Enter pixels at Player Size 1.00.",-1792,1792,nil,0.5)
+add(5,"landing_min_air_time","Minimum air time (seconds)","player.landing_animation.min_air_time","number",0.08,"How long the hero must be in the air for the landing pose and dust to play. Set to 0 to use every touchdown.",0,1,nil,0.01)
 -- Movement test geometry is authored data, scaled using current player settings.
 add(6,"test_floor_tiles","Floor length (tiles)","movement_test.floor_tiles","number",32,"Length of the disposable movement course in tiles.",16,128)
 add(6,"test_step_tiles","Step height (tiles)","movement_test.step_tiles","number",2,"Height of the jump obstacle in tiles.",1,8)
@@ -111,6 +120,22 @@ add(7,"display_mask_outside_room","Mask outside room","display.view.mask_outside
 add(7,"display_hud_frame","HUD frame","display.view.hud_frame","string","safe","Keep HUD within the safe 16:9 area, or place it at the picture edges.",nil,nil,{"safe","picture"})
 add(7,"display_scale_rule","Pixel scaling","display.view.scale_rule","string","fit","Fit uses the available space; Integer keeps art pixels whole at Camera > Zoom. Smaller windows fall back to fit. Other zone zooms may shimmer; HUD and menus keep their fitted size.",nil,nil,{"fit","integer"})
 add(7,"display_player_choice","Players can change it","display.view.player_choice","boolean",false,"Offer Wide screens in player Settings > Display; it starts at the creator's choice.")
+do
+    local FrameRateLimit = require "mvtk.core.frame_rate_limit"
+    local frame_rate = require("developer.config.display_settings").frame_rate or {}
+    local choices = FrameRateLimit.choices(frame_rate)
+    add(7,"display_frame_rate_default","Default limit","display.frame_rate.default","number",FrameRateLimit.SCREEN,
+        "Starting frame rate for players without a saved choice. Screen follows the display when VSync is on. Numbers set a target in frames per second.",
+        FrameRateLimit.SCREEN,FrameRateLimit.MAX,choices)
+    local field = M.fields[#M.fields]
+    field.integer = true
+    field.choice_labels = {}
+    for _, hz in ipairs(choices) do
+        field.choice_labels[hz] = hz == FrameRateLimit.SCREEN and "Screen" or string.format("%d", hz)
+    end
+    add(7,"display_frame_rate_player_choice","Players can change it","display.frame_rate.player_choice","boolean",true,
+        "Offer Frame rate limit in player Settings > Display. Hiding the row keeps saved player choices.")
+end
 add(7,"display_min_aspect","Narrowest shape","display.view.min_aspect","number",1.3333,"Width divided by height; 4:3 is about 1.33 and 16:10 is 1.6. Bars return below this limit.",1,1.7778,nil,0.01)
 add(7,"display_max_aspect","Widest shape","display.view.max_aspect","number",2.4,"Width divided by height; 21:9 screens are about 2.37-2.39. Bars return above this limit.",1.7778,4,nil,0.01)
 for i,name in ipairs({"red","green","blue"}) do

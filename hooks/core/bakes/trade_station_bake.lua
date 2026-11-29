@@ -9,10 +9,18 @@ local KINDS = {
     upgrade_station = { leaf = "upgrade_catalog", catalog = "forge", prompt = "Upgrade", prefab = "/developer/game/prefabs/upgrade_station.go" },
 }
 
+function M.catalog_id(obj_type, props)
+    local kind = KINDS[obj_type]
+    if not kind or not kind.leaf then return "" end
+    local value = props[kind.leaf]
+    if value == nil then value = kind.catalog end
+    return Kit.opt(value)
+end
+
 function M.bake(C, room, obj, obj_type, obj_id, defold_y)
     local kind = KINDS[obj_type] or KINDS.shop
-    local catalog = kind.leaf and Kit.text(C, obj, kind.leaf, kind.catalog) or C.text_prop("catalog_id", "")
-    catalog.id, catalog.value = "catalog_id", Kit.opt(catalog.value)
+    local catalog_id = M.catalog_id(obj_type, kind.leaf and {[kind.leaf] = C.get_prop_value(obj, kind.leaf)} or {})
+    local catalog = C.text_prop("catalog_id", catalog_id)
     local props = {
         C.text_prop("station_kind", obj_type), C.text_prop("station_id", obj_id), catalog,
         Kit.text(C, obj, "prompt_text", kind.prompt), Kit.text(C, obj, "menu_title", ""),

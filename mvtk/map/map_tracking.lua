@@ -211,7 +211,7 @@ function M.index()
     local catalog, layout = Census.catalog(), Rooms.layout_revision()
     if index and index_catalog == catalog and index_layout == layout then return index end
     local out, origins = { rooms = {}, list = {}, registry = {} }, {}
-    for _, entry in ipairs(Census.entries()) do
+    for _, entry in ipairs(Census.entries(nil, true)) do
         local room = entry.room
         local list = out.rooms[room]
         if not list then list = {}; out.rooms[room] = list; list.seen = {} end

@@ -17,9 +17,9 @@
    <property name="arena_id" type="string" value=""/>
    <property name="visuals" type="class" propertytype="boss_visuals">
     <properties>
-     <property name="boss_visual_type" propertytype="boss_visual_types" value="sprite"/>
+     <property name="boss_visual_type" propertytype="boss_visual_types" value="inherit"/>
      <property name="visual_component" type="string" value=""/>
-     <property name="intro_animation" propertytype="optional_boss_animation_keys" value="none"/>
+     <property name="intro_animation" propertytype="optional_boss_animation_keys" value="inherit"/>
     </properties>
    </property>
    <property name="combat" type="class" propertytype="boss_combat">
@@ -110,7 +110,7 @@
      <property name="reward_unlock_fast_travel" type="string" value=""/>
     </properties>
    </property>
-   <property name="mvtk_template_version" type="string" value="2.10.0"/>
+   <property name="mvtk_template_version" type="string" value="2.11.0"/>
   </properties>
   <point/>
  </object>

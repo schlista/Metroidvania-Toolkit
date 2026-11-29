@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<template>
+ <object name="Color Orb" type="color_orb" width="32" height="32">
+  <properties>
+   <property name="channel" type="string" propertytype="color_channels" value="red" />
+   <property name="levels" type="int" value="1" />
+   <property name="orb_id" type="string" value="" />
+   <property name="true_color" type="bool" value="true" />
+   <property name="reveal_when" type="string" value="" />
+   <property name="sound_collect" type="string" propertytype="sound_effects" value="collectible_sparkle" />
+   <property name="art_item" type="string" value="" />
+   <property name="mvtk_template_version" type="string" value="2.10.0" />
+  </properties>
+ </object>
+</template>

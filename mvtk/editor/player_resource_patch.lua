@@ -2,9 +2,10 @@
 -- Unsupported/ambiguous shapes fail in staging, before any project writes.
 local Text = require "mvtk.editor.resource_text"
 local PlayerScale = require "mvtk.player.player_scale"
+local Geometry = require "mvtk.player.collider_geometry"
 local M = {}
 
-function M.patch(kind, content, old_scale, player)
+function M.patch(kind, content, old_scale, player, player_units)
     local ratio = (player.player_scale or 1) / old_scale
     local doc = Text.parse(content)
     if kind == "sprite" then
@@ -47,14 +48,36 @@ function M.patch(kind, content, old_scale, player)
         local data = Text.all(shape, "data")
         local shapes = Text.all(shape, "shapes")
         assert(#shapes > 0 and #data > 0, "Player collider has no geometry")
+        local position_axes = kind == "bone_body" and {"x","z"} or {"x","y","z"}
         for _, entry in ipairs(shapes) do
             local shape_type = Text.value(entry.node, "shape_type")
             assert(shape_type == "TYPE_BOX" or shape_type == "TYPE_SPHERE" or shape_type == "TYPE_CAPSULE",
                 "Unsupported player collider shape: " .. tostring(shape_type))
-            Text.vector(doc, entry.node, "position", ratio, {"x","y","z"})
+            Text.vector(doc, entry.node, "position", ratio, position_axes)
         end
         for _, value in ipairs(data) do Text.replace(doc, value, assert(tonumber(value.value)) * ratio) end
-        if kind == "main" or kind == "compact" then
+        if kind == "bone_body" then
+            assert(#shapes == 1 and #data == 3 and Text.value(shapes[1].node, "shape_type") == "TYPE_BOX",
+                "A Spine body hurtbox needs a single box collider")
+            local width, height, offset_y = Geometry.body_hurtbox(player.player_scale or 1, player_units,
+                (player.spine_physics or {}).body_hurtbox)
+            Text.replace(doc, data[1], width)
+            Text.replace(doc, data[2], height)
+            local box = shapes[1].node
+            -- Compact Form resizes this box by name (physics.set_shape).
+            if not Text.one(box, "id") then Text.insert(doc, box, 'id: "body"') end
+            local position = Text.one(box, "position")
+            local y = position and Text.one(position.node, "y")
+            if y then
+                if offset_y == 0 then Text.remove(doc, y)
+                else Text.replace(doc, y, offset_y) end
+            elseif position then
+                if offset_y ~= 0 then Text.insert(doc, position.node, "y: " .. Text.format_number(offset_y)) end
+            else
+                local content = offset_y ~= 0 and (" y: " .. Text.format_number(offset_y) .. " ") or " "
+                Text.insert(doc, box, "position {" .. content .. "}")
+            end
+        elseif kind == "main" or kind == "compact" then
             assert(#shapes == 1 and #data == 3 and Text.value(shapes[1].node, "shape_type") == "TYPE_BOX",
                 "Authored body width/height requires a single box player collider")
             Text.replace(doc, data[1], assert(player.collider_half_width) * (player.player_scale or 1))

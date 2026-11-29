@@ -256,7 +256,7 @@ local STATIONARY_REACH = {
 -- A boss must not slam the floor, fire a beam or loose a shot that cannot reach.
 local function legacy_reach(pattern, kind, chase_range, defaults, effects)
     local function default(key)
-        return tonumber(defaults and defaults[key]) or Defaults.reach[key]
+        return AttackScale.attack_value(pattern, key, tonumber(defaults and defaults[key]) or Defaults.reach[key])
     end
     local kind_of = pattern.type
     local stationary = STATIONARY_REACH[kind_of]
@@ -298,7 +298,7 @@ local function legacy_reach(pattern, kind, chase_range, defaults, effects)
         local hazard = type(pattern.hazard) == "table" and pattern.hazard or {}
         if hazard.position == "boss" then
             local radius = tonumber(hazard.radius) or (tonumber(hazard.width) and hazard.width * 0.25)
-                or (tonumber(hazard.count) and math.max(48, hazard.count * 18)) or default("default_aoe_radius")
+                or AttackScale.hazard_radius(pattern, tonumber(hazard.count)) or default("default_aoe_radius")
             return math.max(chase_range, radius)
         end
     end

@@ -3,7 +3,15 @@
 
 local Util = require "mvtk.core.util"
 local Tile = Util.require_config("developer.config.tile_settings")
-local Config = Util.require_config("developer.config.resolved_config")
+local resolved_config
+do
+    local CONFIG_MODULE = "developer.config.resolved_config"
+    local Config
+    resolved_config = function()
+        Config = Config or Util.require_config(CONFIG_MODULE, nil)
+        return Config
+    end
+end
 local C = require "mvtk.core.constants"
 local StreamS = Util.require_config("developer.config.stream_settings")
 local Geometry = require("mvtk.rooms.tilemap_geometry")
@@ -1595,6 +1603,93 @@ function M.mark_room_stale(room_id)
     return true
 end
 
+function M._resource_load_window()
+    local settings = StreamS and StreamS.room or {}
+    return (tonumber(settings.resource_load_timeout) or 15) * (tonumber(settings.resource_load_attempts) or 3)
+end
+
+function M._retire_restart_attacks()
+    local attacks = require("mvtk.core.spawn_budget").retire_attacks()
+    for _, id in ipairs(attacks) do
+        if go.exists(id) then pcall(go.delete, id) end
+    end
+end
+
+--- A restart that loads a save (death then Try Again, End test session) puts the world back to the save, not
+-- only its flags: every room instance that exists now (loaded, preparing, retained, the current room and pinned
+-- rooms included) is unloaded once `delay` seconds have passed (time for the caller's cover to reach black), and the
+-- streaming pass and the respawn's arrival build each wanted room again from the restored state. An arrival is not
+-- ready while one of the old instances of its room remains. Returns the number of instances.
+-- The pending rebuild and its helpers live on M to keep the main chunk within its local budget.
+function M.rebuild_loaded_rooms(delay, restored_flags)
+    M._retire_restart_attacks()
+    local old, count = {}, 0
+    for room_id, entry in pairs(room_runtime) do
+        old[room_id] = entry.generation
+        count = count + 1
+    end
+    local at = room_clock + math.max(0, tonumber(delay) or 0)
+    M._restart_rebuild = {
+        at = at, deadline = at + M._resource_load_window(), old = old, done = false, restored_flags = restored_flags,
+    }
+    room_log(string.format("[ROOM_MANAGER] Restart: %d room instance(s) will be rebuilt", count))
+    mark_streaming_dirty()
+    return count
+end
+
+function M.is_rebuilding()
+    return M._restart_rebuild ~= nil
+end
+
+-- Whether an arrival in `room_id` still waits for the restart rebuild.
+function M._waits_for_rebuild(room_id)
+    local r = M._restart_rebuild
+    if not r then return false end
+    if not r.done then return true end
+    local entry = room_runtime[room_id]
+    return entry ~= nil and entry.generation == r.old[room_id]
+end
+
+function M._step_restart_rebuild()
+    local r = M._restart_rebuild
+    if not r then return end
+    if not r.done then
+        if room_clock < r.at then return end
+        -- Actors from the old rooms may have fired again during the cover.
+        M._retire_restart_attacks()
+        local rewards = package.loaded["mvtk.collectibles.reward_drops"]
+        if type(rewards) == "table" and rewards.restore_from_save then rewards.restore_from_save(r.restored_flags) end
+        local ids = {}
+        for room_id in pairs(r.old) do ids[#ids + 1] = room_id end
+        table.sort(ids)
+        for _, room_id in ipairs(ids) do
+            local entry = room_runtime[room_id]
+            if entry and entry.generation == r.old[room_id] then
+                -- force: the current, pending and pinned rooms go too; an instance already unloading has its
+                -- remaining deletes issued now.
+                M.unload_room(room_id, { force = true, rebuild = true })
+            end
+        end
+        r.done = true
+        mark_streaming_dirty()
+        return
+    end
+    local expired = room_clock >= r.deadline
+    local remaining = expired and {} or nil
+    for room_id, generation in pairs(r.old) do
+        local entry = room_runtime[room_id]
+        if entry and entry.generation == generation then
+            if not expired then return end
+            remaining[#remaining + 1] = room_id
+        end
+    end
+    if remaining and #remaining > 0 then
+        table.sort(remaining)
+        print("[ROOM_MANAGER] Restart rebuild timed out, old rooms still present: " .. table.concat(remaining, ", "))
+    end
+    M._restart_rebuild = nil
+end
+
 function M.unload_room(room_id, opts)
     room_id = normalize_room_id(room_id)
     opts = opts or {}
@@ -1824,10 +1919,15 @@ local function activate_current_room(room_id)
     end
 
     M.trigger_event("on_room_enter", room_id)
-    if old_room and old_room~=room_id and Config.progression and Config.progression.saves
-        and Config.progression.saves.autosave_on_room_change then
-        local saved,err=pcall(function() return require("mvtk.game.save_system.save_manager").on_room_changed(old_room,room_id) end)
-        if not saved then print("[ROOM_MANAGER] Transition save failed: "..tostring(err)) end
+    if old_room and old_room ~= room_id then
+        local Config = resolved_config()
+        local saves = Config and Config.progression and Config.progression.saves
+        if saves and saves.autosave_on_room_change then
+            local saved, err = pcall(function()
+                return require("mvtk.game.save_system.save_manager").on_room_changed(old_room, room_id)
+            end)
+            if not saved then print("[ROOM_MANAGER] Transition save failed: " .. tostring(err)) end
+        end
     end
     if rapid_transition then
         -- Rapid transitions still are real lifecycle boundaries. Only defer
@@ -1935,15 +2035,28 @@ function M.begin_arrival(owner, room_id, position)
     next_arrival_pin = next_arrival_pin + 1
     local token = "arrival:" .. next_arrival_pin
     arrival_pins[token] = { room_id = room_id, owner = owner, started = room_clock }
-    add_room_pin(token, room_id, true)
-    M.load_room(room_id)
-    local entry = room_runtime[room_id]
-    if entry and entry.state == ROOM_STATE_PREPARING then
-        resources.retry(entry)
-        entry.error, entry.error_reported = nil, nil
+    local ok, err = pcall(function()
+        add_room_pin(token, room_id, true)
+        M.load_room(room_id)
+        local entry = room_runtime[room_id]
+        if entry and entry.state == ROOM_STATE_PREPARING then
+            resources.retry(entry)
+            entry.error, entry.error_reported = nil, nil
+        end
+    end)
+    if not ok then
+        M.finish_arrival(token, false)
+        return nil, err
     end
     mark_streaming_dirty()
     return token
+end
+
+function M.has_arrival_for(owner)
+    for _, arrival in pairs(arrival_pins) do
+        if arrival.owner == owner then return true end
+    end
+    return false
 end
 
 function M.arrival_status(token)
@@ -1954,10 +2067,10 @@ function M.arrival_status(token)
     -- Whole-world startup work is not a stalled destination-room request.
     -- Start the ordinary arrival deadline once that loading gate has opened.
     if not M.is_startup_ready() then arrival.started = room_clock; return false end
+    -- A restart rebuild (M.rebuild_loaded_rooms) is part of the arrival, not a stall of it.
+    if M._waits_for_rebuild(arrival.room_id) then arrival.started = room_clock; return false end
     local settings = StreamS and StreamS.room or {}
-    local deadline = (tonumber(settings.resource_load_timeout) or 15)
-        * (tonumber(settings.resource_load_attempts) or 3)
-        + (tonumber(settings.resource_retry_delay) or 1) * 3 + 5
+    local deadline = M._resource_load_window() + (tonumber(settings.resource_retry_delay) or 1) * 3 + 5
     if room_clock - arrival.started > deadline then return false, "arrival_timed_out" end
     return M.is_room_enterable(arrival.room_id)
 end
@@ -2566,6 +2679,7 @@ function M.update(dt)
     local frame_dt = math.max(0, dt or 0)
     if resources then resources.update(frame_dt) end
     room_clock = room_clock + frame_dt
+    M._step_restart_rebuild()
     streaming_safety_elapsed = streaming_safety_elapsed + frame_dt
     local player_pos = nil
     FrameWatch.set_room(current_room_id or pending_current_room_id)
@@ -2859,7 +2973,8 @@ function M.final()
     resources = nil -- The owning collection destroys its factories and callbacks.
     pending_unloads = {}
     arrival_pins = {}
-    
+    M._restart_rebuild = nil
+
     -- Clear state
     current_room_id = nil
     pending_current_room_id = nil

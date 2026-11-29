@@ -971,7 +971,9 @@ local function generate(selected_ids, world_manifest, opts)
     profiler.stop("preflight_tiled_maps")
 
     profiler.start("per-room level_go + collection")
-    require("mvtk.editor.object_art").catalog(_C, all_ids)
+    local ObjectArt = require "mvtk.editor.object_art"
+    ObjectArt.catalog(_C, all_ids)
+    local object_art_updates = {}
     for _, rid in ipairs(ids) do
         profiler.start("  gen_level_go [" .. rid .. "]")
         local lvl_path = join(PATH.generated_go, rid .. "_level.go")
@@ -989,7 +991,7 @@ local function generate(selected_ids, world_manifest, opts)
 
         profiler.start("  gen_collection [" .. rid .. "]")
         local col_path = join(PATH.collections, rid .. ".collection")
-        if write_if_changed(col_path, gen_collection(rid)) then
+        if write_if_changed(col_path, gen_collection(rid, object_art_updates)) then
             info("Wrote " .. col_path)
         end
         -- gen_collection cuts pushable and elevator cabin tiles from the room
@@ -997,6 +999,7 @@ local function generate(selected_ids, world_manifest, opts)
         _C.ParallaxBake.prepare_tiles(_C, rid)
         profiler.stop("  gen_collection [" .. rid .. "]")
     end
+    if next(object_art_updates) then ObjectArt.write_manifest(_C, object_art_updates) end
     profiler.stop("per-room level_go + collection")
 
     profiler.start("per-room factories")

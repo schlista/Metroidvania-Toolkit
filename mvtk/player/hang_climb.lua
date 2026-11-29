@@ -28,6 +28,29 @@ function M.hang_offset(self, cfg)
     return (tonumber(cfg.hand_height_ratio) or 1) * (self.collider_half_height or 60)
 end
 
+-- A bar let go of (Jump or Down) is not caught again until the player has landed or dropped out of
+-- its reach (its zone's exit has arrived); another bar may catch him. Jump off a bar rose and fell
+-- back through its grab zone, and the 0.25 s re-attach lock ran out with him still in it: a tall
+-- hero's body stays in the zone for long after his centre is below the bar (a test game's ability
+-- gym, station 8, 2026-11-24).
+function M.note_let_go(self)
+    self._climb_released_zone = self._climb_zone_key
+end
+
+-- Every frame: forget the bar let go of once the player stands or has left its zone.
+function M.forget_let_go(self)
+    local key = self._climb_released_zone
+    if key == nil then return end
+    if self.grounded or not (self._climb_zones and self._climb_zones[key]) then
+        self._climb_released_zone = nil
+    end
+end
+
+-- Whether the hang bar the player is in may catch him.
+function M.may_catch(self)
+    return self._climb_released_zone == nil or self._climb_zone_key ~= self._climb_released_zone
+end
+
 function M.enter_extend(self, cfg)
     local offset = M.hang_offset(self, cfg)
     self._climb_grab_extend_down = math.max(self._climb_grab_extend_down or 0, offset + 16)
@@ -55,6 +78,7 @@ function M.update(self, input, dt, cfg)
         self.bypass_ceiling_frames = 0
         if (input.jump_down and self._climb_jump_lets_go)
             or ((input.move_y or 0) < -0.5 and self._climb_drop_on_down) then
+            M.note_let_go(self)
             self._in_climb = false
             Timers.extend_window(self, "_climb_reattach_lock_t", 0.25)
             self.vy = 0

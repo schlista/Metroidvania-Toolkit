@@ -15,6 +15,23 @@ M.CONTROLLER_INPUTS = {
 }
 
 M.HOLD_RANGE = { 0.05, 5 }
+-- A controller trigger's press and release points (default_bindings.lua), as a share of a full pull.
+M.TRIGGER_POINT_RANGE = { 0.05, 1 }
+M.TRIGGER_POINTS = { press = 0.35, release = 0.25 }
+
+-- The trigger points a config asks for, each 0.05 to 1 with release <= press; a missing or invalid
+-- value keeps its default, and a release point above the press point becomes the press point.
+function M.trigger_points(config)
+  local lo, hi = M.TRIGGER_POINT_RANGE[1], M.TRIGGER_POINT_RANGE[2]
+  local function point(value, fallback)
+    if type(value) ~= "number" or value ~= value or value < lo or value > hi then return fallback end
+    return value
+  end
+  config = type(config) == "table" and config or {}
+  local press = point(config.trigger_press_point, M.TRIGGER_POINTS.press)
+  local release = point(config.trigger_release_point, M.TRIGGER_POINTS.release)
+  return press, math.min(release, press)
+end
 
 -- Escape always remains a keyboard way back to Pause, even after remapping.
 M.FIXED = { PAUSE_TOGGLE = { "key_escape" } }
@@ -255,6 +272,18 @@ function M.validate(config, candidate)
           fail("hold_seconds." .. action .. " must be between 0.05 and 5 seconds")
         end
       end
+    end
+    local lo, hi = M.TRIGGER_POINT_RANGE[1], M.TRIGGER_POINT_RANGE[2]
+    for _, name in ipairs({ "trigger_press_point", "trigger_release_point" }) do
+      local value = config[name]
+      if value ~= nil and (type(value) ~= "number" or value ~= value or value < lo or value > hi) then
+        fail(name .. " must be between 0.05 and 1")
+      end
+    end
+    local press = config.trigger_press_point or M.TRIGGER_POINTS.press
+    local release = config.trigger_release_point or M.TRIGGER_POINTS.release
+    if type(press) == "number" and type(release) == "number" and release > press then
+      fail("trigger_release_point must not be higher than trigger_press_point")
     end
   end
   table.sort(errors)

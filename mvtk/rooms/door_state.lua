@@ -19,7 +19,10 @@
 -- Door ids are stored and published as authored text.
 
 local Util = require "mvtk.core.util"
-local FlagsOk, Flags = pcall(require, "mvtk.core.flags")
+local FLAGS_MODULE = "mvtk.core.flags"
+local loaded_flags
+-- The door payload keeps these opens even while their flag mirrors are pending.
+local pending_flags = {}
 
 local M = {
     open = {},      -- [door_id_text] = true  (opened doors)
@@ -92,9 +95,31 @@ end
 
 -- Store door open state in flags system (for permanence across saves)
 -- door_id: Normalized door id (text)
+local function write_open_flag(Flags, door_id)
+    Flags.set(door_id, true)
+end
+
+local function flag_store()
+    if not loaded_flags then
+        local ok, store = pcall(require, FLAGS_MODULE)
+        if ok and type(store) == "table" then
+            loaded_flags = store
+            if store.set then
+                local pending = pending_flags
+                pending_flags = {}
+                for door_id in pairs(pending) do write_open_flag(store, door_id) end
+            end
+        end
+    end
+    return loaded_flags
+end
+
 local function store_open_flag(door_id)
-    if FlagsOk and Flags and Flags.set then
-        Flags.set(door_id, true)
+    local Flags = flag_store()
+    if Flags and Flags.set then
+        write_open_flag(Flags, door_id)
+    else
+        pending_flags[door_id] = true
     end
 end
 
@@ -109,6 +134,7 @@ end
 
 -- Reset opened doors and listener registrations for a new game or defaults.
 function M.reset()
+    pending_flags = {}
     M.open = {}
     M.clear_listeners()
 end
@@ -122,10 +148,14 @@ function M.is_open(door_id)
     door_id = normalize_door_id(door_id)
 
     -- Check runtime state first
-    if M.open[door_id] == true then return true end
+    if M.open[door_id] == true then
+        if next(pending_flags) then flag_store() end
+        return true
+    end
 
     -- Fall back to flags system (persistent)
-    if FlagsOk and Flags and Flags.has and door_id then
+    local Flags = door_id and flag_store()
+    if Flags and Flags.has then
         return Flags.has(door_id)
     end
 
@@ -142,7 +172,10 @@ function M.open_edge(door_id)
     if not door_id then return end
 
     -- Already open - do nothing
-    if M.open[door_id] then return end
+    if M.open[door_id] then
+        if next(pending_flags) then flag_store() end
+        return
+    end
 
     -- Mark as open
     M.open[door_id] = true
@@ -185,6 +218,7 @@ end
 -- Clears existing door states and loads from data.
 function M.import(data)
     local list = flatten_open_list(data)
+    pending_flags = {}
     M.open = {}
 
     -- Restore each opened door
@@ -237,28 +271,20 @@ function M.unlisten(door_id, url)
     end
 end
 
-local function register_with_checkpoint()
-    local ok, Checkpoint = pcall(require, "mvtk.core.checkpoint")
-    if not ok or not Checkpoint or not Checkpoint.register_provider then
-        return
-    end
-    Checkpoint.register_provider("door_state", {
-        capture = function()
-            return M.export()
-        end,
-        apply = function(payload)
-            M.import(payload)
-        end,
-        defaults = function()
-            M.reset()
-        end,
-        version = 1,
-        order = 60,
-        mirror_key = "doors",
-        description = "Door open-state registry",
-    })
-end
-
-register_with_checkpoint()
+Util.register_checkpoint_provider("door_state", {
+    capture = function()
+        return M.export()
+    end,
+    apply = function(payload)
+        M.import(payload)
+    end,
+    defaults = function()
+        M.reset()
+    end,
+    version = 1,
+    order = 60,
+    mirror_key = "doors",
+    description = "Door open-state registry",
+})
 
 return M

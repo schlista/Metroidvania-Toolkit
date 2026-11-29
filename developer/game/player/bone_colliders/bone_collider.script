@@ -61,6 +61,10 @@ local PHYSICS_RELAY = {
     [hash("collision_response")]     = true,
     [hash("trigger_response")]       = true,
 }
+-- msg.post packs a message whose id names an engine message (the three above) into that message's fixed
+-- fields (Defold script_msg.cpp: dmDDF::GetDescriptorFromHash, then CheckDDF), so source_part and
+-- source_url would never arrive. Relay them under this id instead; player.script restores relayed_id.
+local PHYSICS_RELAY_MSG = hash("bone_physics_relay")
 
 -- Player-directed gameplay messages. Keep these lists narrow: anything not
 -- listed here is dropped on the bone collider, which is correct for noise
@@ -83,6 +87,13 @@ local BODY_DIRECT_MESSAGES = {
     -- Solid-contact platforms retain a foot probe instead, so platform_delta
     -- is deliberately accepted by both routing tables and de-duped at root.
     [hash("platform_delta")]             = true,
+    -- A straight-up Bounce Pad and a Save Point's refill post to whatever touched
+    -- them, which is this hurtbox.
+    [hash("mvtk_bounce")]                = true,
+    [hash("mvtk_restore_health")]        = true,
+    -- A one-way platform's top sensor names what touched it; the foot probes do
+    -- not collide with sensors, so this hurtbox carries the contact.
+    [hash("one_way_contact")]            = true,
 }
 
 for id in pairs(PlayerHost.relay_messages("body")) do BODY_DIRECT_MESSAGES[id] = true end
@@ -112,6 +123,11 @@ local FOOT_L_PART_ID = "foot_l"
 local FOOT_R_PART_ID = "foot_r"
 
 local DEFAULT_MAX_RETRIES = 30
+-- Compact Form (mvtk/player/compact_form.lua) shrinks the body hurtbox to the
+-- hero's compact span: {height, center} in px relative to the player root, or
+-- an empty message to stand again. The baked box shape is named "body".
+local SET_BODY_POSTURE = hash("set_body_posture")
+local BODY_SHAPE = hash("body")
 
 local function clear_body(self)
     if self.part_id == BODY_PART_ID then
@@ -125,7 +141,9 @@ local function publish_body(self, pos)
     -- baked local size throughout this activation.
     self._body_bounds = self._body_bounds or Bounds.rect("#collisionobject")
     local box = self._body_bounds
-    if box then Detection.set_player_body(box.half_w, box.half_h, box.x, box.y, pos, self.player_url) end
+    if box then
+        Detection.set_player_body(box.half_w, box.half_h, box.x, box.y, pos, self.player_url, self._placed_root_x)
+    end
 end
 
 local function is_foot_part(part_id)
@@ -200,6 +218,25 @@ local function enable_self_collider(self)
     pcall(msg.post, "#collisionobject", "enable")
 end
 
+-- A collision shape follows only uniform scale, so the hurtbox is resized by
+-- its named shape (Defold physics.set_shape takes full box dimensions).
+local function set_body_posture(self, posture)
+    local ok, shape = pcall(physics.get_shape, "#collisionobject", BODY_SHAPE)
+    if not ok or not shape or not shape.dimensions then
+        if posture and not self._posture_warned then
+            self._posture_warned = true
+            print("[BONE_COLLIDER] the body hurtbox has no box shape named 'body'; Compact Form keeps its size")
+        end
+        return
+    end
+    self._standing_dimensions = self._standing_dimensions or vmath.vector3(shape.dimensions)
+    local size = vmath.vector3(self._standing_dimensions)
+    if posture then size.y = math.max(1, posture.height) end
+    pcall(physics.set_shape, "#collisionobject", BODY_SHAPE, { type = physics.SHAPE_TYPE_BOX, dimensions = size })
+    self._posture = posture
+    self._body_bounds = nil
+end
+
 function update(self, dt)
     if not self._activated or self._disabled then return end
 
@@ -218,7 +255,16 @@ function update(self, dt)
     if not self._bone_name_string then return end
     local pos = BoneCollision.get_bone_position(self.spine_url, self._bone_name_string)
     if pos then
+        if self._posture then
+            -- Compact: the box spans the compact body from the root, not the bone's crouch.
+            local ok_root, root = pcall(go.get_position, self.player_url)
+            local box = Bounds.rect("#collisionobject")
+            if ok_root and root and box then pos = vmath.vector3(pos.x, root.y + self._posture.center - box.y, pos.z) end
+        end
         go.set_position(pos)
+        -- Where the player's root was when this box was placed: relayed contacts measure this box.
+        local ok_root, root = pcall(go.get_position, self.player_url)
+        self._placed_root_x = ok_root and root and root.x or nil
         if require("mvtk.player.placement").is_waiting(self.player_url) then
             clear_body(self)
             return
@@ -272,6 +318,13 @@ function on_message(self, message_id, message, sender)
         return
     end
 
+    if message_id == SET_BODY_POSTURE then
+        if self.part_id ~= BODY_PART_ID then return end
+        local height, center = message and tonumber(message.height), message and tonumber(message.center)
+        set_body_posture(self, height and center and { height = height, center = center } or nil)
+        return
+    end
+
     if PHYSICS_RELAY[message_id] then
         if not self._activated then return end
         -- Forward to player root, attaching which body part received it.
@@ -279,7 +332,9 @@ function on_message(self, message_id, message, sender)
         for k, v in pairs(message) do relayed[k] = v end
         relayed.source_part = self.part_id
         relayed.source_url = msg.url()
-        pcall(msg.post, self.player_url, message_id, relayed)
+        relayed.relayed_id = message_id
+        relayed.root_x_at_place = self._placed_root_x
+        pcall(msg.post, self.player_url, PHYSICS_RELAY_MSG, relayed)
         return
     end
 

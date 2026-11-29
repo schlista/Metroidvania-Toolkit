@@ -46,7 +46,7 @@ end
 local function apply_enabled(self, enabled)
     self.enabled, self.is_enabled = enabled == true, enabled == true
     if self.is_enabled then start_swing(self)
-    else self.parts = {} end
+    else self.parts, self._cover_waiting = {}, nil end
     msg.post("#blade", self.is_enabled and "enable" or "disable")
     require("mvtk.core.util").record_component_enabled("#blade", self.is_enabled)
 end
@@ -61,7 +61,6 @@ end
 
 local function contact(self)
     if not HazardRegistry.elapsed_cooldown_ready(self.last_damage_at, "player", self.clock, self.damage_cooldown) then return end
-    HazardRegistry.mark_elapsed_cooldown(self.last_damage_at, "player", self.clock)
     if not self._contact_mode then
         local Contact = require "mvtk.hazards.hazard_contact"
         local mode, lethal = Contact.resolve(self.on_contact, false, {name = "pendulum_hazard"})
@@ -69,6 +68,13 @@ local function contact(self)
         self._contact_mode, self._contact_lethal = Contact.effective(mode, lethal, settings), lethal
         self._return_damage = Contact.return_damage(self.return_damage, nil, settings)
     end
+    if self._contact_mode == "damage" and b2d and b2d.get_body
+        and require("mvtk.player.crouch_cover").blocks_fixture("#blade") then
+        self._cover_waiting = true
+        return
+    end
+    self._cover_waiting = nil
+    HazardRegistry.mark_elapsed_cooldown(self.last_damage_at, "player", self.clock)
     local dtype = self.damage_type
     if dtype == "" or dtype == "none" then dtype = "slash" end
     local payload = {amount = self.damage, damage_type = dtype, source_actor = go.get_id(), source_attack = "pendulum_hazard",
@@ -114,7 +120,13 @@ function update(self, dt)
     if not self.is_enabled then return end
     self.swing_clock = self.swing_clock + dt
     swing_to(self)
-    if next(self.parts) then contact(self) end
+    if not self._cover_waiting and next(self.parts) then contact(self) end
+end
+
+function late_update(self, dt)
+    if not self._cover_waiting or self._room_hidden or not self.is_enabled
+        or require("mvtk.core.pause").get() then return end
+    if next(self.parts) then contact(self) else self._cover_waiting = nil end
 end
 
 function on_message(self, message_id, message, sender)

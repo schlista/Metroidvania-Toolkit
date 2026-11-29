@@ -3,6 +3,7 @@
 -- damages the player after `aoe.delay` if they remain inside the radius.
 -- @module boss_attacks.aoe
 
+local AttackScale = require "mvtk.bosses.attack_scale"
 local C = require "mvtk.bosses.boss_attacks.common"
 local Indicator = require "mvtk.bosses.indicator_geometry"
 local Telegraph = require "mvtk.bosses.boss_telegraph"
@@ -10,10 +11,10 @@ local Floor = require "mvtk.bosses.boss_floor_attacks"
 
 local M = {}
 
-local function hits_aoe(center, radius, aoe, body)
+local function hits_aoe(center, radius, aoe, body, pattern)
     if aoe.ground_only then
         return math.abs(body.x - center.x) <= radius + body.half_w
-            and Floor.reaches(body, center.y, Indicator.clearance(aoe))
+            and Floor.reaches(body, center.y, Indicator.clearance(aoe, pattern))
     end
     return C.Geometry.rect_in_circle(center, radius, body)
 end
@@ -35,13 +36,14 @@ end
 
 local function apply_hit(boss, pattern, instance, center, radius, aoe, damage, knockback)
     local body, count = C.hit_body(instance, function(player)
-        return hits_aoe(center, radius, aoe, player)
+        return hits_aoe(center, radius, aoe, player, pattern)
     end, aoe.ground_only and "ground_area" or "circle", center, radius, aoe)
     if not body then return end
     local kx, ky = knockback_for(center, aoe, knockback, body)
     local payload = C.build_payload(boss, pattern, damage, kx, ky)
     for _ = 1, count do C.post_damage(payload) end
     C.print(string.format("[BOSS_ATTACKS] AOE hit player for %d damage", damage))
+    return true
 end
 
 local function show_effect(instance, center, radius, options, active_time)
@@ -51,7 +53,7 @@ local function show_effect(instance, center, radius, options, active_time)
         local props = {radius = radius, duration = tonumber(options.effect_duration) or 0.45,
             minimum_duration = active_time, single_hit = active_time <= 0}
         if options.ground_only then
-            y, props.box_height = Indicator.floor_band(y, Indicator.clearance(options))
+            y, props.box_height = Indicator.floor_band(y, Indicator.clearance(options, instance.pattern))
             props.width = radius * 2
         end
         local position = vmath.vector3(center.x, y, (center.z or 0) + 0.1)
@@ -63,8 +65,10 @@ end
 -- Moving strikes sample once on touchdown. Their executor supplies the
 -- impact point, on the landing floor for a ground-only strike.
 function M.land(boss, pattern, instance, center, land)
-    apply_hit(boss, pattern, instance, center, land.radius, land,
-        land.damage * C.damage_mult(boss), land.knockback)
+    if apply_hit(boss, pattern, instance, center, land.radius, land,
+        land.damage * C.damage_mult(boss), land.knockback) then
+        require("mvtk.bosses.boss_contact").mark_moving_hit(boss)
+    end
     show_effect(instance, center, land.radius, {
         ground_only = land.ground_only, vertical_clearance = land.vertical_clearance,
         jump_clearance = land.jump_clearance,
@@ -77,9 +81,9 @@ function M.execute(boss, pattern, instance, warning_pattern)
 
     local pos = go.get_position()
     local aoe = pattern.aoe or {}
-    local radius = aoe.radius or C.Defaults.default_aoe_radius
+    local radius = aoe.radius or AttackScale.attack_value(pattern, "default_aoe_radius", C.Defaults.default_aoe_radius)
     local damage = (pattern.damage or C.Defaults.default_aoe_damage) * C.damage_mult(boss)
-    local knockback_mag = aoe.knockback or C.Defaults.default_aoe_knockback
+    local knockback_mag = aoe.knockback or AttackScale.attack_value(pattern, "default_aoe_knockback", C.Defaults.default_aoe_knockback)
     local delay = aoe.delay or C.Defaults.default_aoe_delay
     local active_time = tonumber(aoe.active_time) or C.Defaults.default_aoe_active_time
     local center_pos = Indicator.area_origin(pos, aoe, C.Detection)

@@ -16,7 +16,9 @@ end
 
 function M.options(pattern, defaults)
     local kind = pattern.type
-    local configured = defaults["default_" .. kind] or {}
+    local key = "default_" .. kind
+    local scaled = pattern._attack_pixel_defaults
+    local configured = (scaled and scaled[key]) or defaults[key] or {}
     local authored = pattern[kind] or {}
     local settings = {}
     for k, v in pairs(M[kind]) do settings[k] = v end
@@ -26,10 +28,10 @@ function M.options(pattern, defaults)
 
     local land = {}
     for k, v in pairs(M.land) do land[k] = v end
-    land.radius = defaults.default_aoe_radius or land.radius
+    land.radius = (scaled and scaled.default_aoe_radius) or defaults.default_aoe_radius or land.radius
     land.damage = defaults.default_aoe_damage or land.damage
-    land.knockback = defaults.default_aoe_knockback or land.knockback
-    land.vertical_clearance = defaults.default_slam_dodge_height
+    land.knockback = (scaled and scaled.default_aoe_knockback) or defaults.default_aoe_knockback or land.knockback
+    land.vertical_clearance = (scaled and scaled.default_slam_dodge_height) or defaults.default_slam_dodge_height
     for k, v in pairs(configured.land or {}) do land[k] = v end
     if pattern.damage ~= nil then land.damage = pattern.damage end
     for k, v in pairs(authored.land or {}) do land[k] = v end

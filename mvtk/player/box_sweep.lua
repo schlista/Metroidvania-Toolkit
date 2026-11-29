@@ -2,22 +2,26 @@
 -- physics.raycast ignores bodies containing the origin (official physics API).
 local M = {}
 
-local function samples(extent, spacing)
-    local count = math.max(2, math.ceil(2 * extent / spacing))
+local function samples(low, high, spacing)
+    local count = math.max(2, math.ceil((high - low) / spacing))
     local result = {}
-    for i = 0, count do result[#result + 1] = -extent + 2 * extent * i / count end
+    for i = 0, count do result[#result + 1] = low + (high - low) * i / count end
     return result
 end
 
 -- raycast is injectable; production uses the synchronous world-space API.
 -- All origins stay on centre lines INSIDE the original player box, including
 -- destination probes. Never start at the destination, which might be in a wall.
-function M.sweep(self, from, to, groups, spacing, raycast)
+-- span {bottom, top} (relative to the root) replaces the collider's height: a
+-- bone-physics hero reaches from his soles to his head bone.
+function M.sweep(self, from, to, groups, spacing, raycast, span)
     raycast = raycast or physics.raycast
     spacing = math.max(0.001, spacing)
     local hx = math.max(0.001, self.collider_half_width - 0.25)
     local hy = math.max(0.001, self.collider_half_height - 0.25)
-    local xs, ys = samples(hx, spacing), samples(hy, spacing)
+    local low, high = -hy, hy
+    if span then low, high = span.bottom + 0.25, span.top - 0.25 end
+    local xs, ys = samples(-hx, hx, spacing), samples(low, high, spacing)
     local dx, dy = to.x - from.x, to.y - from.y
     local function blocked(ox, oy, tx, ty)
         if ox == tx and oy == ty then return false end
@@ -36,7 +40,7 @@ function M.sweep(self, from, to, groups, spacing, raycast)
         end
         if dy ~= 0 then
             for _, offset in ipairs(xs) do
-                if blocked(from.x + offset, from.y, x + offset, y + (dy < 0 and -hy or hy)) then return false end
+                if blocked(from.x + offset, from.y, x + offset, y + (dy < 0 and low or high)) then return false end
             end
         end
     end
@@ -47,8 +51,8 @@ function M.sweep(self, from, to, groups, spacing, raycast)
         end
     end
     for _, offset in ipairs(xs) do
-        for _, sign in ipairs({-1, 1}) do
-            if blocked(from.x + offset, from.y, to.x + offset, to.y + sign * hy) then return false end
+        for _, edge in ipairs({low, high}) do
+            if blocked(from.x + offset, from.y, to.x + offset, to.y + edge) then return false end
         end
     end
     return true

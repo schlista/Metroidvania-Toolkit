@@ -18,8 +18,8 @@
 -- Each entry in entries can set these fields.
 --   attack names a pattern from the framework or attack_patterns.lua.
 --   weight sets relative chance in weighted mode. Default 1, must be positive.
---   min_range and max_range set inclusive bounds in pixels. Omit a bound for no limit
---     on that side. Floor chasers measure horizontally. Other profiles use
+--   min_range and max_range set inclusive bounds in pixels at 64 px tiles, multiplied by World scale.
+--     Omit a bound for no limit on that side. Floor chasers measure horizontally. Other profiles use
 --     the straight-line distance to the player.
 --   when lists conditions. Every listed condition must be true.
 --   max_repeat sets the number of consecutive picks before preferring another usable
@@ -32,8 +32,10 @@
 --     when no entry is usable in range. It still needs to be ready and satisfy when.
 --     Choose an attack that moves the boss toward the player.
 --   overrides replaces pattern fields for this entry, such as damage or
---     telegraph_time. Pixel values here use world pixels. The phase's
+--     telegraph_time. Dimensions here use world pixels, never multiplied. The phase's
 --     telegraph_scale and cooldown_scale apply after the attack overrides.
+--     Set overrides.clip_windup to change the clip's seconds before launch
+--     for this entry. Set overrides.warning_animation to choose its warning pose.
 --
 -- Conditions for when = {"condition", ...}
 --   player_above and player_below compare the characters' root heights outside
@@ -51,9 +53,7 @@
 --   after:test_projectile holds if the most recent attack performed in this phase was
 --     test_projectile. You can use any existing pattern name after the colon.
 --
--- These movesets use the toolkit's own attacks at the 64-pixel reference
--- tile size. Adjust their distance bounds if you change the attack pixel
--- scale. Copy a set to keep a separate version for your encounter.
+-- Copy a set to keep a separate version for your encounter.
 return {
     -- Step away from the close swing and sidestep the opening shot. At long
     -- range the boss walks in to put the sword back in play.

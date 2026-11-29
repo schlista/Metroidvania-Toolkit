@@ -5,6 +5,9 @@ local Pause = require "mvtk.core.pause"
 local Util = require "mvtk.core.util"
 local Flags = require "mvtk.core.flags"
 local Timers = require "mvtk.player.timers"
+local RoomSleep = require "mvtk.map.streaming.room_sleep"
+-- RoomManager hides and shows a streamed room by posting these to each of its game objects.
+local ROOM_DISABLE_MSG, ROOM_ENABLE_MSG = hash("disable"), hash("enable")
 
 go.property("carry_id", "")
 go.property("room_id", "")
@@ -149,6 +152,11 @@ end
 
 function update(self, dt)
     if Pause.get() then return end
+    -- While its room is hidden the room's collision is off and nothing is under the object: it waits where it is,
+    -- a return home or a fuse included, until the room is shown again (row GC-16). It used to keep falling there,
+    -- go home from below the room and fall again, and stop wherever the room was shown: on the floor under its
+    -- ledge, sunk into the ledge or at home.
+    if self._room_asleep then return end
     if self.mode == "consumed" or self.mode == "socketed" then return end
     if self.mode == "return" then
         if Timers.tick_deadline(self, "return_t", dt) then
@@ -177,6 +185,10 @@ function update(self, dt)
 end
 
 function on_message(self, message_id, message, sender)
+    if message_id == ROOM_DISABLE_MSG or message_id == ROOM_ENABLE_MSG then
+        RoomSleep.note_object(self, message_id)
+        return
+    end
     if message_id == hash("carry_accept") and (self.mode == "consumed"
         or (self.mode == "socketed" and not self.take_pending)) then
         -- A rest pickup can have queued begin before the socket won the snap.
@@ -230,10 +242,15 @@ function on_message(self, message_id, message, sender)
     elseif message_id == hash("carry_release") and self.mode == "carried" then
         if message.mode == "lost" then returning(self); return end
         place(self,message.x,message.y)
-        self.mode,self.vx,self.vy = message.mode,message.vx,message.vy
+        -- Put into a socket (mvtk/player/carry.lua action): set down at it and offered to it, as when it lands there.
+        self.mode = message.mode == "socket" and "drop" or message.mode
+        self.vx,self.vy = message.vx,message.vy
         self.flight_grid = nil
         self.damage,self.bomb_damage,self.owner = message.damage,message.bomb_damage,message.owner
         Util.post_component_enabled("#co", true)
+        if message.mode == "socket" and message.socket then
+            msg.post(message.socket, "socket_offer", {carry_id=self.carry_id, kind=self.kind, object=msg.url()})
+        end
     elseif message_id == hash("contact_point_response") and self.mode ~= "carried" and self.mode ~= "return" and self.mode ~= "socketed" then
         local group = message.other_group or message.group
         if group == hash("player") or group == hash("sensor") then return end

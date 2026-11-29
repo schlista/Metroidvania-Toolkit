@@ -120,6 +120,7 @@ function M.get_enemy_type(type_id, archetype)
     return EnemyTypeOverlay.resolve_with_archetype(type_id, archetype, enemy_types, EnemySkins, {
         cache = enemy_type_overlay_cache,
         default_archetype = defaults.default_archetype,
+        scale = defaults.world_scale_factor,
         logger = function(message)
             _orig_print("[ENEMY] " .. tostring(message))
         end,
@@ -235,6 +236,13 @@ end
 -- Enemy State Management
 -----------------------------------------------------------
 
+-- Once the script composes its combat stats, it owns changes to live health.
+function M.set_enemy_health(enemy_id, health, max_health)
+    local enemy = active_enemies[enemy_id]
+    if not enemy then return end
+    enemy.health, enemy.max_health = health, max_health
+end
+
 function M.damage_enemy(enemy_id, damage, source)
     local enemy = active_enemies[enemy_id]
     if not enemy or not enemy.alive then return false end
@@ -244,18 +252,15 @@ function M.damage_enemy(enemy_id, damage, source)
         return false
     end
 
+    if enemy.url then
+        local posted = pcall(msg.post, enemy.url, "mvtk_apply_damage", {amount = damage, source = source})
+        return posted
+    end
+
     -- Apply damage
     enemy.health = enemy.health - damage
     enemy_log(string.format("Enemy %s took %d damage (health: %d/%d)",
         enemy_id, damage, enemy.health, enemy.max_health))
-
-    -- Notify enemy instance
-    if enemy.url then
-        pcall(msg.post, enemy.url, C.MSG.TAKE_DAMAGE, {
-            damage = damage,
-            source = source
-        })
-    end
 
     -- Check death
     if enemy.health <= 0 then
@@ -291,6 +296,10 @@ function M.heal_enemy(enemy_id, amount)
     local enemy = active_enemies[enemy_id]
     if not enemy or not enemy.alive then return end
 
+    if enemy.url then
+        pcall(msg.post, enemy.url, "mvtk_heal_enemy", {amount = amount})
+        return
+    end
     enemy.health = math.min(enemy.health + amount, enemy.max_health)
 end
 

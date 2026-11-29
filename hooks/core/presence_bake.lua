@@ -9,6 +9,7 @@
 local Kit = require "hooks.core.bake_kit"
 local Flattener = require "mvtk.tiled.property_flattener"
 local Condition = require "mvtk.world.presence_condition"
+local HoldTypes = require "mvtk.world.presence_hold_types"
 local M = {}
 
 M.PROTOTYPE = "/developer/game/prefabs/presence.go"
@@ -29,6 +30,11 @@ local function text(C, obj, id)
     local value = Kit.opt(C.get_prop_value(obj, id))
     if value == "" then return "" end
     return (tostring(value):match("^%s*(.-)%s*$"))
+end
+
+function M.is_live_appear(C, obj)
+    return text(C, obj, "presence_timing") == "live"
+        and not Condition.is_blank(text(C, obj, "appear_when"))
 end
 
 -- Every instance id the room collection holds so far.
@@ -113,6 +119,17 @@ function M.append(C, room)
         if appear ~= "" then props[#props + 1] = C.text_prop("appear_when", appear) end
         if remove ~= "" then props[#props + 1] = C.text_prop("remove_when", remove) end
         if timing ~= "enter" then props[#props + 1] = C.text_prop("timing", timing) end
+        if timing == "live" and not Condition.is_blank(appear) then
+            local script = HoldTypes.script_of(kind)
+            if script then
+                props[#props + 1] = C.bool_prop("hold", true)
+                props[#props + 1] = C.text_prop("target_script", script)
+            else
+                Kit.warn(C, room, obj, "presence_appears_on_rebuild: This " .. tostring(kind)
+                    .. " will appear when its room is next built, not at once. Live appearing does not support it yet."
+                    .. " Leave it, or paint the change on a world-state tile layer, which changes at once.")
+            end
+        end
         local map_height = tonumber(room.map_height) or 0
         C.add_prefab_instance(room.rows, target .. M.SUFFIX, M.PROTOTYPE, obj.x, map_height - obj.y,
             nil, nil, M.COMPONENT, props)

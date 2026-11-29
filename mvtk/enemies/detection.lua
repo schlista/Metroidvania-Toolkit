@@ -102,14 +102,16 @@ end
 
 --- Publish local fixture bounds and, for a separate collider, its world origin.
 -- The owning player URL prevents a departing collider from clearing its successor.
-function M.set_player_body(half_w, half_h, offset_x, offset_y, position, owner)
+-- `placed_root_x` is where the player's root stood when a separate collider was placed: the box's offset from
+-- the root is then known whether the player moved before or after it this frame.
+function M.set_player_body(half_w, half_h, offset_x, offset_y, position, owner, placed_root_x)
     if owner then
         if not same_player(owner, player_url) then return end
         if not half_w and not (player_data.body and player_data.body.owner) then return end
     end
     player_data.body = half_w and {
         half_w = half_w, half_h = half_h, x = offset_x or 0, y = offset_y or 0,
-        position = position, owner = owner,
+        position = position, owner = owner, placed_root_x = placed_root_x,
     } or owner and {owner = owner}
 end
 
@@ -121,7 +123,8 @@ function M.get_published_player_body()
     if not root then return nil end
     local pos = body.position or root
     return {x = pos.x + body.x, y = pos.y + body.y, half_w = body.half_w, half_h = body.half_h,
-        root_x = root.x, root_y = root.y, animated = body.position ~= nil or nil}
+        root_x = root.x, root_y = root.y, animated = body.position ~= nil or nil,
+        placed_root_x = body.position and body.placed_root_x or nil}
 end
 
 function M.get_player_body()

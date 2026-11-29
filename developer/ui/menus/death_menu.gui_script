@@ -36,8 +36,18 @@ function init(self)
   print("[DEATH_GUI] Initialized - GUI ready (nodes start hidden)")
 end
 
+-- The screen holds the rest of the game once the hero's body is at rest. A body
+-- that died in the air says so (death_body_falling, mvtk/player/player_death.lua)
+-- and is seen to fall until death_body_at_rest or the screen shows.
+local function hold_game(self)
+  if self._holding then return end
+  self._holding = true
+  if Pause and Pause.set then Pause.set(true) end
+end
+
 local function show_screen(self)
   print("[DEATH_GUI] Showing death screen NOW")
+  hold_game(self)
   self._visible = true
   gui.set_enabled(self.overlay, true)
   gui.set_enabled(self.title, true)
@@ -54,13 +64,14 @@ local function open(self)
   refresh_prompt(self)
   msg.post(".", "enable")
   if InputCtl and InputCtl.set_blocked then InputCtl.set_blocked(true) end
-  if Pause and Pause.set then Pause.set(true) end
+  if not self._body_falling then hold_game(self) end
 end
 
 local function close(self)
   self._enabled = false
   self._visible = false
   self._delay_timer = 0
+  self._holding, self._body_falling = false, false
   msg.post(".", "disable")
   if InputCtl and InputCtl.set_blocked then InputCtl.set_blocked(false) end
   if Pause and Pause.set then Pause.set(false) end
@@ -95,6 +106,11 @@ function on_message(self, message_id, _message, _sender)
   elseif message_id == hash("close_death") then
     print("[DEATH_GUI] close_death message received")
     close(self)
+  elseif message_id == hash("death_body_falling") then
+    self._body_falling = true
+  elseif message_id == hash("death_body_at_rest") then
+    self._body_falling = false
+    if self._enabled then hold_game(self) end
   end
 end
 

@@ -18,6 +18,7 @@ return {
         upgrades = false, -- Keep the permanent ledger and flask bonus charges when true.
         -- Carried ledger entries are idempotent: collecting their sources again adds nothing.
         bestiary = true, -- Keep species and boss-preset defeat knowledge.
+        colors = false, -- Keep restored colour levels when true. Otherwise each cycle starts at level 0.
         cutscenes_seen = true, -- Keep seen-scene flags so those scenes need not replay.
         -- All other slot data resets, including quests, trials, fragments and run statistics.
     },

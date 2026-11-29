@@ -1,11 +1,17 @@
 local PostFx = require "mvtk.render.post_fx"
 local Settings = require "mvtk.core.settings"
+local Pause = require "mvtk.core.pause"
+local WorldColors = require "mvtk.game.world_colors"
+local ColorGrade = require "mvtk.render.color_grade"
 
 function update(self, dt)
-    local post = PostFx.combine(PostFx.creator(), Settings.get_brightness())
+    local grade = ColorGrade.step(WorldColors.grade_input(), dt * Pause.dt_scale())
+    PostFx.set_true_color(grade ~= nil)
+    local post = PostFx.combine(PostFx.creator(), Settings.get_brightness(), grade)
     if post then PostFx.publish(post) else PostFx.clear() end
 end
 
 function final(self)
     PostFx.clear()
+    PostFx.set_true_color(false)
 end

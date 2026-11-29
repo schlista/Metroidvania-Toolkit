@@ -49,7 +49,13 @@ function M.pre_physics(self)
   local mgr = get_interaction_manager()
   if not mgr then return end
   local blocked = require("mvtk.core.pause").get() or require("mvtk.rooms.input_controller").get_blocked()
-  local candidate = not blocked and mgr.peek(go.get_world_position()) or nil
+  local candidate
+  if not blocked and self._carry_active then
+    -- What he holds comes first: the prompt names what Interact does with it (mvtk/player/carry.lua action).
+    candidate = require("mvtk.player.carry").action(self)
+  elseif not blocked then
+    candidate = mgr.peek(go.get_world_position())
+  end
   local url = candidate and candidate.url
   local label = candidate and candidate.label or ""
   local previous = self._interact_hint_url

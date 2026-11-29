@@ -35,6 +35,11 @@ function M.pre_physics(self)
         groups[#groups + 1] = hash(name)
     end
     local from = vmath.vector3(self.pos)
+    -- A Blink ends the dash or slide, so a bone-physics hero arrives standing:
+    -- sweep his standing body, soles to head bone, not his waist box.
+    local Bounds = require "mvtk.player.collider_bounds"
+    local span = Bounds.bone_feet(self._bone_physics)
+        and { bottom = Bounds.bottom(self), top = Bounds.standing_top(self) } or nil
     local count = math.max(2, math.floor(cfg.search_steps or 12))
     local distance = math.max(0, cfg.distance_px or 0)
     local ratio = math.max(0, math.min(1, cfg.min_distance_ratio or 0.25))
@@ -44,7 +49,7 @@ function M.pre_physics(self)
         local candidate = vmath.vector3(from.x + dir.x * length, from.y + dir.y * length, from.z)
         if length > 0 and Rooms.get_room_for_position(candidate) == room
             and require("mvtk.player.box_sweep").sweep(self, from, candidate, groups,
-                math.min(tile.width, tile.height) * 0.5) then
+                math.min(tile.width, tile.height) * 0.5, nil, span) then
             destination = candidate
             break
         end

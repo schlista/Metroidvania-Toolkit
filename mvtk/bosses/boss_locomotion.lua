@@ -310,7 +310,7 @@ end
 function M.plan_jump(boss, pos, target_x, vx, vy)
     local state = boss._locomotion
     local direction = vx < 0 and -1 or 1
-    local min_travel = math.max(MIN_PROBE, tonumber(Defaults.jump_min_travel) or 4)
+    local min_travel = math.max(MIN_PROBE, tonumber((boss.config or {}).jump_min_travel or Defaults.jump_min_travel) or 4)
     local distance = math.min((target_x - pos.x) * direction, math.abs(vx) * 2 * vy / M.gravity())
     if distance < min_travel then return M.clear_jump_plan(boss) end
     local plan = state.jump_plan

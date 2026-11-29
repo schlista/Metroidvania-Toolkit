@@ -269,6 +269,30 @@ local function positive_number(value)
     return (n and n > 0) and n or nil
 end
 
+M.PLACED_SPEED_KEYS = {
+    "chase_speed", "charge_speed", "swoop_speed", "dart_speed", "dart_vertical_speed",
+    "rise_speed", "projectile_speed", "crawl_speed", "swim_speed", "death_burst_speed",
+}
+
+-- Swim, crawl and death-burst tuning retain the instance property when the
+-- archetype changes. The other speed fields are overwritten by a preset.
+local RETAINED_SPEED_FIELDS = {crawl_speed = true, swim_speed = true, death_burst_speed = true}
+
+function M.mark_placed(self, overrides, applied_preset)
+    local placed = self._placed_speed or {}
+    for _, key in ipairs(M.PLACED_SPEED_KEYS) do
+        local value = tonumber(overrides[key])
+        if value and value > 0 then
+            placed[key] = true
+        elseif RETAINED_SPEED_FIELDS[key] then
+            if value == 0 then placed[key] = nil end
+        elseif applied_preset and tonumber(applied_preset[key]) then
+            placed[key] = nil
+        end
+    end
+    self._placed_speed = placed
+end
+
 local function nonnegative_number(value)
     local n = M.to_number(value, nil)
     return (n and n >= 0) and n or nil
@@ -540,12 +564,22 @@ function M.normalize(raw)
     -- Tiled templates author -1 as "inherit from enemy_types.lua". Multipliers
     -- must be positive; any sentinel or invalid value means "no change" (1.0).
     local health_mult = positive_number(raw.health_mult or raw.health_multiplier) or 1.0
-    local damage_mult = positive_number(raw.damage_mult or raw.damage_multiplier) or 1.0
+    local raw_damage_mult = raw.damage_mult or raw.damage_multiplier
+    local damage_mult = positive_number(raw_damage_mult) or 1.0
     local speed_mult = positive_number(raw.speed_mult or raw.speed_multiplier) or 1.0
+    -- The spawn registry uses the combined value. Keep the actor's sources
+    -- separate across partial updates and a second normalization by the spawner.
+    local placement_damage_mult, difficulty_damage_mult = raw.placement_damage_mult, raw.difficulty_damage_mult
+    if not already_scaled or difficulty_damage_mult == nil then
+        placement_damage_mult = raw_damage_mult ~= nil and damage_mult or nil
+        if already_scaled or raw.difficulty_override ~= nil or raw.difficulty ~= nil then
+            difficulty_damage_mult = not already_scaled and difficulty_scale and difficulty_scale.damage_mult or 1.0
+        end
+    end
 
     if difficulty_scale and not already_scaled then
         health_mult = health_mult * (difficulty_scale.health_mult or 1.0)
-        damage_mult = damage_mult * (difficulty_scale.damage_mult or 1.0)
+        damage_mult = damage_mult * (difficulty_damage_mult or 1.0)
     end
 
     local drops_value = raw.drops
@@ -623,7 +657,7 @@ function M.normalize(raw)
         drops = drops_value,
         difficulty_override = difficulty_value,
         difficulty_applied = difficulty_scale ~= nil or already_scaled,
-        elite = M.to_bool(raw.elite, false),
+        elite = M.to_bool(raw.elite, nil),
         patrol_route = optional_string(raw.patrol_route),
         behavior = M.resolve_behavior(raw.behavior),
         movement = movement_value,
@@ -658,6 +692,8 @@ function M.normalize(raw)
         chase_speed_mult = nonnegative_number(raw.chase_speed_mult),
         health_mult = health_mult,
         damage_mult = damage_mult,
+        placement_damage_mult = placement_damage_mult,
+        difficulty_damage_mult = difficulty_damage_mult,
         speed_mult = speed_mult,
         health_multiplier = health_mult,
         damage_multiplier = damage_mult,

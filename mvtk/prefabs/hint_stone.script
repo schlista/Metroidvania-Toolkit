@@ -32,7 +32,8 @@ local function current_label(self)
 end
 
 local function update_label(self)
-    PU.update_interaction_label(current_label(self))
+    -- A late update on a used stone recreates its entry at the original priority.
+    PU.update_interaction_label(current_label(self), nil, 0)
 end
 
 local function apply_props(self, props)

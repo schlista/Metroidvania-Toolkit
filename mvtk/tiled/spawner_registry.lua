@@ -91,6 +91,7 @@ local BAKED_ONLY_NO_HANDLER_TYPES = {
     "movement_zone",
     "launch_cannon",
     "breakable_prop",
+    "color_orb",
     "grapple_surface",
     "grapple_box",
     "grapple_slope",

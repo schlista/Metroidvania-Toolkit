@@ -8,6 +8,7 @@ return {
     require "mvtk.player.features.hazard_return_feature",
     require "mvtk.player.features.environment_contacts_feature",
     require "mvtk.player.features.hang_climb_feature",
+    require "mvtk.player.features.wall_climb_clips_feature",
     require "mvtk.player.features.launch_feature",
     require "mvtk.player.features.movement_zone_feature",
     require "mvtk.player.features.carry_feature",

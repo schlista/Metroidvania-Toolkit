@@ -73,11 +73,19 @@ function M.record(self, ctx)
     return policy ~= "room_reload" and payload.defeat_key ~= ""
 end
 
+-- Runtime loot only needs the same flag that suppresses a permanent defeat.
+-- The other policies can suppress the actor during play but reset on restart.
+function M.permanent_defeat_flag(self, policy)
+    if (policy or M.policy_for(self)) == "never" then
+        return M.persist_key(self.defeat_flag, self.defeat_key)
+    end
+end
+
 function M.is_suppressed(self)
     local policy = M.policy_for(self)
     local key = text(self.defeat_key)
     if policy == "never" then
-        return require("mvtk.core.flags").has(M.persist_key(self.defeat_flag, key))
+        return require("mvtk.core.flags").has(M.permanent_defeat_flag(self, policy))
     end
     if policy == "save" then return session_rest[key] ~= nil end
     if policy == "always" then return session_room[key] ~= nil end

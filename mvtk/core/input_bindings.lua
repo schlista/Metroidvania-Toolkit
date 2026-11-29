@@ -60,6 +60,9 @@ end
 
 function M.remappable() return M.defaults().remappable or {} end
 function M.hold_seconds(action) return (M.defaults().hold_seconds or {})[action] end
+-- A controller trigger's press and release points (default_bindings.lua trigger_press_point and
+-- trigger_release_point; no creator or player layer changes them).
+function M.trigger_points() return Rules.trigger_points(DEFAULTS) end
 
 local shown_rows = {}
 -- Optional owners may supply an event-free predicate for current settings.

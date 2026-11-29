@@ -19,6 +19,7 @@ go.property("indicator_look", "active")
 go.property("single_hit", false)
 go.property("minimum_duration", 0)
 go.property("warning_color", vmath.vector4(-1, -1, -1, -1))
+go.property("true_color_material", resource.material("/mvtk/render/materials/boss_indicator_true_color.material"))
 
 local LOOK = hash("boss_indicator_look")
 
@@ -52,7 +53,7 @@ function init(self)
     end
     self.expires_at = math.max(self.minimum_duration, self.lifetime > 0 and self.lifetime or self.duration)
     if self.look == "active" then start_grace(self) end
-    Indicator.set_look(self, self.look, self.look == "spent" and 0 or 1)
+    Indicator.init_look(self, self.look, self.look == "spent" and 0 or 1)
 end
 
 local function spend(self, remaining)

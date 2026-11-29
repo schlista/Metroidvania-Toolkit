@@ -133,7 +133,8 @@ S.room = {
     -- cache below) has its collision turned off. While asleep its enemies do
     -- not move, attack or fall; they resume from the same spot when the room
     -- is shown again. A defeated enemy still finishes its death animation.
-    -- Bosses and world-owned elevators always stay awake.
+    -- Bosses and world-owned elevators always stay awake. Pushable Blocks
+    -- and Carryables always wait in a hidden room, whatever this says.
     -- true  = enemies in hidden rooms sleep (recommended)
     -- false = enemies keep updating in hidden rooms; with collision off, an
     --         enemy whose ledge behaviour lets it fall can fall out of the

@@ -14,9 +14,9 @@
 -- or "reflect". A perfect parry returns only reflect shots when Parry reflects
 -- shots is enabled in Game Settings. reflect_damage_mult=-1 inherits
 -- combat_config.projectiles, or use a nonnegative returned damage multiplier.
--- These patterns use your own world pixels and are not scaled with tile size.
--- Optional scale_with_tiles = true opts a pattern into the framework's tile
--- factor (unitless boolean, safe false/true; false is the default).
+-- Creator pattern dimensions and speeds use world pixels, never multiplied by default.
+-- Set scale_with_tiles = true to author them in pixels at 64 px tiles, multiplied by World scale
+-- like the built-in patterns. Omitted pixel values follow the same choice.
 -- Summon table: count, enemy_type, optional skin, spawn_radius, max_active,
 -- and drops. With skin, enemy_type supplies the archetype. max_active and
 -- drops inherit boss_defaults.summon_max_active (4) and summon_drops (false).
@@ -31,6 +31,23 @@
 -- A melee followup_strikes list gives each later hit a delay from the first
 -- hit, telegraph_time, active_time and damage. Optional range and animation
 -- override the opening swing. Start each tell before its hit.
+-- animation names the attack clip. Optional clip_windup is the number of
+-- seconds in that clip before launch. It overrides the clip's windup in
+-- boss_types.lua. Omit both to start the clip at launch.
+-- telegraph_time sets the warning before launch. If the clip's wind-up is
+-- shorter, the boss waits in warning_animation (then the boss type's pose,
+-- then the project default). If the wind-up is longer than a positive warning,
+-- the whole clip plays faster to fit. A zero warning starts the clip at launch.
+-- Optional cues = {{at = 0.2, sound = "attack_light", gain = 0.8}} replaces
+-- the boss type clip's list for this pattern. An empty list plays no clip cues.
+-- at counts seconds from the clip's start, or from launch for a pattern with
+-- no clip. sound is an SFX ID from sound_bank.lua. Omit gain for normal volume.
+-- Combo steps and follow-up strikes can set their own list for their own clip.
+-- A warned combo step or follow-up strike can set its own clip_windup. These
+-- child warnings keep the previous animation until their own clip starts.
+-- Set contact_during_warning on a pattern to choose whether the boss's body can
+-- hurt the player during that warning. Omit it to use the boss's contact setting.
+-- A follow-up strike uses its chosen clip's windup if it omits clip_windup.
 -- A beam with beam.track_time warns while aiming at the player at up to
 -- beam.tracking_speed degrees per second. It holds still for beam.lock_time
 -- (or the boss_defaults setting) before becoming dangerous.

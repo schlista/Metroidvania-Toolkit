@@ -5,11 +5,13 @@
 -- elevator IDs. The in-memory table remains usable when Checkpoint is absent
 -- (for standalone tests or stripped integrations).
 
+local Util = require "mvtk.core.util"
 local M = {}
 
 local PROVIDER_ID = "elevators"
+local CHECKPOINT_MODULE = "mvtk.core.checkpoint"
 local landings = {}
-local checkpoint_registered = false
+local registration_accepted = false
 local listeners = {}
 
 local function notify(reason)
@@ -34,7 +36,7 @@ local function copy_landings(source)
 end
 
 local function checkpoint_module()
-    local ok, Checkpoint = pcall(require, "mvtk.core.checkpoint")
+    local ok, Checkpoint = pcall(require, CHECKPOINT_MODULE)
     if not ok or type(Checkpoint) ~= "table" then return nil end
     return Checkpoint
 end
@@ -112,14 +114,13 @@ local function hydrate_loaded_checkpoint(Checkpoint)
 end
 
 function M.ensure_checkpoint_provider()
-    if checkpoint_registered then return true end
-    local Checkpoint = checkpoint_module()
-    if not Checkpoint or type(Checkpoint.register_provider) ~= "function" then
-        return false
-    end
+    if registration_accepted then return true end
 
-    hydrate_loaded_checkpoint(Checkpoint)
-    local ok = pcall(Checkpoint.register_provider, PROVIDER_ID, {
+    local Checkpoint = checkpoint_module()
+    if Checkpoint and type(Checkpoint.register_provider) == "function" then
+        hydrate_loaded_checkpoint(Checkpoint)
+    end
+    local ok, accepted = pcall(Util.register_checkpoint_provider, PROVIDER_ID, {
         capture = function()
             return M.capture_state()
         end,
@@ -134,12 +135,13 @@ function M.ensure_checkpoint_provider()
         mirror_key = "elevators",
         description = "Elevator safe-landing registry",
     })
-    checkpoint_registered = ok
-    return ok
+    registration_accepted = ok and accepted
+    return registration_accepted
 end
 
 function M.is_checkpoint_registered()
-    return checkpoint_registered
+    -- An accepted request can still be queued while checkpoint is loading.
+    return registration_accepted and type(package.loaded[CHECKPOINT_MODULE]) == "table"
 end
 
 M.ensure_checkpoint_provider()

@@ -225,6 +225,8 @@ function init(self)
 end
 
 function on_input(self, action_id, action)
+    -- Every reader reports every controller sample, the zero included (plan row GC-21, second round).
+    require("mvtk.rooms.input_controller").note_device(action_id, action)
     local menu_pressed = require("mvtk.ui.menu_nav").pressed(self, action_id, action)
     if not self.visible then return false end
     if not self.input_armed then

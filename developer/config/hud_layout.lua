@@ -14,11 +14,11 @@
 
 return {
   theme_preset = "authored", -- authored, classic, neon, minimal, retro or horror; HUD/prompt palette.
-  -- Shared dark backing for toasts, prompts, contact hints and Saving off.
+  -- Shared dark backing for toasts, prompts, contact hints, Saving off and colour meters.
   -- Channels are red/green/blue/opacity, each from 0 to 1. Game Settings exposes
   -- these four values. An entry's optional plate_color table overrides them.
   -- Use "authored" instead of a colour table to use each GUI plate's editor
-  -- colour, or set plate_color="authored" on just toast/interact_hint below.
+  -- colour, or set plate_color="authored" on a single entry below.
   message_plate = { r = 0, g = 0, b = 0, a = 0.75 },
   tutorial = {
     bottom_top_offset = 280, -- Distance down from picture top for a "bottom" tutorial; above dialogue and message bands.
@@ -40,6 +40,23 @@ return {
       enabled = true, -- False keeps the previous trimming without a marker or Interact claim.
       speed_px_per_second = 80, -- Smooth scroll speed in design pixels per second; finite and greater than zero.
     },
+  },
+  oxygen = {
+    enabled = true, -- Enable the breath meter in water that uses oxygen.
+    visible = true, -- Game Settings > HUD and prompts > Show on screen > Oxygen.
+    anchor = "top_left", -- Place the meter under the health column.
+    offset = { x = 12, y = -156 }, -- Below currency and above the quick slot at HUD scales 0.5 to 2.
+    bar_size = { w = 200, h = 8 }, -- Bar width and height in design pixels, before HUD scale.
+    show_when_full = false, -- True keeps the meter visible in oxygen-using water even with a full breath.
+    low_share = 0.3, -- At or below this share of a full breath (0 to 1), use the low colour.
+    low_color = { r = 1, g = 0.3, b = 0.25, a = 1 }, -- Low colour for the bar and label. Before that they use the scene colours.
+    -- Opacity of the empty part of a low bar, drawn in low_color, from 0 to 1.
+    -- It keeps a nearly empty bar readable as a warning. Use 0 for the scene's own track colour.
+    low_track_alpha = 0.35,
+    -- Seconds per opacity pulse of the low bar. Use 0 for a steady bar.
+    -- This small bar pulses silently and independently of the Flashes setting.
+    low_pulse_seconds = 0.6,
+    low_pulse_alpha = 0.45, -- Lowest opacity during the pulse, as a share (0 to 1) of the low bar's own opacity.
   },
   status_chips = {
     enabled = true, -- Enable transient player status chips in the feature HUD.
@@ -96,6 +113,24 @@ return {
     size = { w = 200, h = 48 }, -- Two 24 px rows before optional limit wrapping.
     line_height = 24, -- Room for an 18 px line and its vertical spacing.
     max_goal_height = 60, -- Trim wrapped limits here so the full column, map and notices fit at HUD scale 2.
+  },
+  colors = {
+    enabled = true, -- Allow colour meters while colour restoration is enabled in world_colors.lua.
+    visible = true, -- Game Settings > HUD and prompts > Show on screen > Colour meters.
+    anchor = "top_right", -- Safe picture top-right feature column.
+    offset = { x = 16, y = -274 }, -- Packs below Trial and frees the space when hidden.
+    top_floor = 72, -- Minimum distance from the picture top in final design pixels. Clears the boss HP bar when earlier blocks are hidden.
+    meter_size = { w = 58, h = 8 }, -- Positive width and height per channel, in design pixels before HUD scale.
+    meter_gap = { x = 4, y = 2 }, -- Horizontal and vertical space between channel meters in design pixels.
+    segment_gap = 2, -- Design pixels between levels, reduced if needed to fit a narrow meter.
+    track_alpha = 0.35, -- Opacity of each unrestored segment, from 0 to 1. Restored levels use full opacity.
+    plate_enabled = true, -- Draw a dark backing behind the meters. False keeps just the segments.
+    -- Optional plate_color = { r = 0, g = 0, b = 0, a = 0.75 } overrides message_plate.
+    -- Each channel is from 0 to 1. The alpha controls only the backing opacity.
+    -- Use plate_color = "authored" for the meter box's colour in the GUI scene.
+    -- Inset at each end (x) and above and below (y), in authored HUD pixels
+    -- before HUD scale. Use 0 on either axis for no inset on that axis.
+    plate_padding = { x = 5, y = 4 },
   },
   area_title = {
     enabled = true, -- Enable region and landmark title cards (developer/config/biomes.lua names regions).
@@ -168,6 +203,7 @@ return {
     { id = "weapon", offset = { x = 16, y = -108 } },    -- Equipped weapon slot.
     { id = "powerups", offset = { x = 16, y = -136 } },  -- Timed effects slot.
     { id = "trial", offset = { x = 16, y = -214 } },     -- Active combat trial slot.
+    { id = "colors", offset = { x = 16, y = -274 } },    -- Colour meters, when enabled and shown.
   },
   -- Milestone queue, below the minimap; never pushes the map. When the map is
   -- off, the panel moves up to its top, stopping at notices_top_floor.

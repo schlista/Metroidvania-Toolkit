@@ -93,7 +93,9 @@ local function availability(context, entry, gives, env)
         return state, entry.locked_text and entry.locked_text ~= "" and entry.locked_text or { key = "shop.locked" }
     end
     if state == "sold_out" then return state, { key = "shop.sold_out" } end
-    if Grants.is_exhausted(entry.gives) then
+    local offer_state = Grants.offer_state(entry.gives)
+    if offer_state == "unavailable" then return offer_state, { key = "list.unavailable" } end
+    if offer_state == "exhausted" then
         state = "owned"
         for _, give in ipairs(gives) do
             if give.kind == "upgrade" then state = "applied"; break
@@ -118,7 +120,9 @@ local function offering_rows(context)
     else
         state, reason = availability(context, entry, require("mvtk.game.grant_spec").parse(entry.gives), Grants.runtime_env())
     end
-    return {{id = entry.id, label = name, cost = cost, state = state, value = reason,
+    local value = reason
+    if state == "unavailable" and name == "" then name, value = reason, nil end
+    return {{id = entry.id, label = name, cost = cost, state = state, value = value,
         enabled = state == "available", disabled_reason = reason,
         confirm = { key = "altar.offer_confirm", params = { cost = cost, reward = name } }}}
 end
@@ -152,6 +156,7 @@ function M.rows(ctx)
         local cost = Grants.describe(Catalog.costs(entry))
         local remaining = Catalog.remaining(context, entry)
         local value = state ~= "available" and reason or nil
+        if state == "unavailable" and name == "" then name, value = reason, nil end
         if state == "available" and remaining ~= nil then
             value = { forms = { one = "shop.stock_one", other = "shop.stock_other" },
                 count = remaining, params = { count = remaining } }

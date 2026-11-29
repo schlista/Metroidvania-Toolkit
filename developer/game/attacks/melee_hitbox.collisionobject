@@ -12,6 +12,7 @@ embedded_collision_shape {
     rotation { }
     index: 0
     count: 3
+    id: "box"
   }
   data: 60.0
   data: 50.0

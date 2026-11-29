@@ -2,6 +2,10 @@
 -- Tiled surfaces are static, baked room objects; this module creates no objects.
 local Timers = require "mvtk.player.timers"
 local BonePhysics = require "mvtk.player.bone_physics"
+local Bounds = require "mvtk.player.collider_bounds"
+local BoneCollision = require "mvtk.animation.bone_collision"
+local SpineVisual = require "mvtk.player.spine_visual"
+local StickIntent = require "mvtk.player.stick_intent"
 local M = {}
 
 local function setting(actions, config, key, fallback)
@@ -54,8 +58,11 @@ function M.clear(self)
     if self._vertical_grid then self._vertical_grid.release_mult = nil end
     self._grapple_hook = nil
     self._grapple_active = false
+    self._grapple_swinging = false
     self._grapple_hanging = false
     self._grapple_anchor = nil
+    self._grapple_anchor_normal = nil
+    self._grapple_tie = nil
     self._grapple_target = nil
     self._grapple_rope_length = nil
     self._grapple_room_id = nil
@@ -97,13 +104,18 @@ local function release_velocity(self, input, actions, config, kind)
     end
 end
 
-function M.release(self, input, actions, config, kind, velocity_prepared)
+-- by_player: the player let go (the grapple button, or Jump with release_on_jump), not a
+-- timeout, an impact or a lost hook; only then does a swing's flight turn him
+-- (stick_intent.lua swing_faces_travel).
+function M.release(self, input, actions, config, kind, velocity_prepared, by_player)
     if not self._grapple_active then return false end
     self._vertical_grid = nil
     self._jump_cut_pending = nil
     kind = kind or "let_go"
+    local swinging = self._grapple_swinging == true
     M.clear(self)
     self._grapple_release_kind = kind
+    self._grapple_released_swing = by_player == true and swinging and kind == "let_go" or nil
     if kind ~= "impact" and kind ~= "hang_jump" then
         -- The rising arc after letting go is swing momentum, not a jump: the
         -- early-jump-release gravity must not cut it short (cleared at apex).
@@ -141,8 +153,19 @@ function M.attach(self, position, hit, actions, config, grounded)
         launch_length = math.min(distance, gap)
     end
     self._grapple_anchor = vmath.vector3(hit.position)
-    self._grapple_target = vmath.vector3(hit.position.x + normal.x * clearance,
-        hit.position.y + normal.y * clearance, position.z)
+    self._grapple_anchor_normal = vmath.vector3(normal.x, normal.y, 0)
+    -- A pull arrives with the hero's body clear of the surface (plan GF-C D-GC-1, row GC-26): a bone-feet hero's
+    -- head is far above his movement box, and a pull to a ceiling stopped where it met the surface and let go.
+    -- Under a ceiling his head keeps the solver's own ceiling clearance too (ceiling_probe.lua, 8 px by default).
+    local arrival = clearance
+    local ctx = self._bone_physics
+    if Bounds.bone_feet(ctx) then
+        local span = normal.y < 0 and Bounds.top(self) + (tonumber(ctx.ceiling_clearance) or 8) or -Bounds.bottom(self)
+        arrival = math.abs(normal.x) * half_w + math.abs(normal.y) * math.max(half_h, span)
+            + setting(actions, config, "surface_clearance_px", 4)
+    end
+    self._grapple_target = vmath.vector3(hit.position.x + normal.x * arrival,
+        hit.position.y + normal.y * arrival, position.z)
     self._grapple_rope_length = grounded and distance or
         (desired_length > 0 and math.max(min_length, desired_length) or math.max(min_length, distance))
     self._grapple_launch_length = launch_length
@@ -151,6 +174,7 @@ function M.attach(self, position, hit, actions, config, grounded)
     self._grapple_flight = false
     self._grapple_recast_t = 0
     self._grapple_release_kind = nil
+    self._grapple_released_swing, self._attack_facing = nil, nil
     self._grapple_min_length = min_length
     self._grapple_elapsed = 0
     self._grapple_pull_ready, self._grapple_pull_variable = nil, nil
@@ -159,6 +183,9 @@ function M.attach(self, position, hit, actions, config, grounded)
     self._grapple_just_released = false
     self._grapple_release_hold = nil
     self._grapple_active = true
+    -- A swing, not a pull: its arc owns his facing, and the stick pumps it (animation.lua update_facing,
+    -- stick_intent.lua).
+    self._grapple_swinging = setting(actions, config, "mode", "pull") == "swing"
     self._jump_cut_pending = nil
     self._grapple_hanging = false
     self.grounded = false
@@ -172,9 +199,52 @@ function M.attach(self, position, hit, actions, config, grounded)
     return true
 end
 
-function M.rope_state(hit, ray_len, anchor_dist, tol)
-    if not hit then return "lost" end
-    if hit.fraction * ray_len < anchor_dist - tol then return "lost" end
+-- How far inside a grapple point's shape (px) the rope check aims: at the hook's point on its edge,
+-- the ray grazes past the shape once the swing carries the player round to that edge's side.
+local TIE_INSET = 2
+
+-- The point the rope check aims at: for a grapple point (tie), just inside its shape behind the
+-- hook's point; for terrain, the hook's point itself.
+function M.rope_aim(anchor, normal, tie)
+    if tie == nil or not normal then return anchor end
+    return vmath.vector3(anchor.x - normal.x * TIE_INSET, anchor.y - normal.y * TIE_INSET, anchor.z)
+end
+
+-- Whether the rope still reaches its hook. hits: the rope ray's result, one hit or every hit
+-- ({all = true}). tie: the grapple point the hook holds (its collision object id), nil for terrain;
+-- grapple_group: the hash of the grapple collision group.
+-- A rope tied to a grapple point holds while the ray reaches that point before anything else that
+-- blocks: swinging past it, the ray meets the point's own shape first, up to its width before the
+-- hook's spot, and another grapple point (a ring, a rail) is something to hook, not a wall. Counted
+-- as in the way, both let the hero's swing go as "lost" 0.4-0.8 s after catching (a test game's ability
+-- gym, station 21, 2026-11-24: hit 973.9 px along a 988.8 px rope with the ring's own id; the rail
+-- behind the second ring). Blockers count only well before where the ray meets the tied point: a
+-- painted rail shares its face with the block it marks, and at 240 Hz that face, met 14.2 px short
+-- of the hook's spot, ended the swing too. A rope on terrain holds while the nearest hit is at the
+-- hook.
+function M.rope_state(hits, ray_len, anchor_dist, tol, tie, grapple_group)
+    if hits and hits.fraction ~= nil then hits = { hits } end
+    if not hits or #hits == 0 then return "lost" end
+    if tie == nil then
+        local nearest = hits[1]
+        for _, hit in ipairs(hits) do
+            if hit.fraction < nearest.fraction then nearest = hit end
+        end
+        return nearest.fraction * ray_len < anchor_dist - tol and "lost" or "ok"
+    end
+    -- Tied: what blocks is measured against where the ray meets the tied point, which may be well before
+    -- the hook's spot (passing it) or share a face with the terrain a painted strip marks (the rail).
+    local tie_at
+    for _, hit in ipairs(hits) do
+        if hit.id == tie and (not tie_at or hit.fraction * ray_len < tie_at) then tie_at = hit.fraction * ray_len end
+    end
+    if not tie_at then return "lost" end
+    for _, hit in ipairs(hits) do
+        if hit.id ~= tie and not (grapple_group ~= nil and hit.group == grapple_group)
+            and hit.fraction * ray_len < tie_at - tol then
+            return "lost"
+        end
+    end
     return "ok"
 end
 
@@ -461,7 +531,13 @@ local function attached_step(self, dt, input, actions, config)
     end
     self._grapple_step_vx, self._grapple_step_vy = self.vx, self.vy
     self._control_locked = self._grapple_active
-    if math.abs(self.vx or 0) > 0.01 then self.facing = self.vx > 0 and 1 or -1 end
+    -- An attack begun in the swing keeps the facing the thumb gave it (stick_intent.lua face_attack_in_swing).
+    local attack_facing = StickIntent.attack_facing(self)
+    if attack_facing then
+        self.facing = attack_facing
+    elseif math.abs(self.vx or 0) > 0.01 then
+        self.facing = self.vx > 0 and 1 or -1
+    end
     return owned
 end
 
@@ -599,34 +675,202 @@ function M.update(self, dt, input, actions, config)
     end
     if release_press or (not stay_hooked and button_released) or
         (input.jump_down and M.release_on_jump(actions, config)) then
-        M.release(self, input, actions, config, "let_go", self._grapple_timeout_motion)
+        M.release(self, input, actions, config, "let_go", self._grapple_timeout_motion, true)
         return release_hold(self, dt)
     end
     if max_duration > 0 then return timed_attachment(self, dt, input, actions, config) end
     return ordinary_attachment(self, dt, input, actions, config)
 end
 
--- Interpolate the captured flight segment without reading or changing player state.
-function M.hook_tip(hook)
+-- Interpolate the captured flight segment without reading or changing player state. from: where the
+-- flight is drawn from (the hand that threw it); the hook's own start, the player's origin, by default.
+function M.hook_tip(hook, from)
+    from = from or hook.from
     local fraction = hook.distance > 0 and math.min(1, math.max(0, hook.travelled / hook.distance)) or 1
-    return vmath.vector3(hook.from.x + (hook.hit.position.x - hook.from.x) * fraction,
-        hook.from.y + (hook.hit.position.y - hook.from.y) * fraction,
-        hook.from.z + (hook.hit.position.z - hook.from.z) * fraction)
+    return vmath.vector3(from.x + (hook.hit.position.x - from.x) * fraction,
+        from.y + (hook.hit.position.y - from.y) * fraction,
+        from.z + (hook.hit.position.z - from.z) * fraction)
 end
 
-function M.draw_rope(self, actions, config)
+-- Says once in the game's log why a named rope hand bone is not used.
+local function hand_bone_missing(self, name, why)
+    local seen = self._rope_hand_warned
+    if seen == name then return end
+    self._rope_hand_warned = name
+    print(("[GRAPPLE] rope_hand_bone '%s': %s The rope starts at rope_hand_offset instead (player_actions.lua grapple).")
+        :format(name, why))
+end
+
+-- The hand bone's position, or nil: the bone itself, or the point rope_hand_bone_offset names in the
+-- bone's own space (the fist's middle rather than the wrist). Read the way the hero's bone colliders read
+-- theirs (mvtk/animation/bone_collision.lua: spine.get_go, then go.update_world_transform), from
+-- late_update: this frame's root travel, but the Spine pose of the frame before. The Spine model advances
+-- its clip and moves its bone objects in its own late update, which runs after the scripts' (extension-spine
+-- 4.9.3 comp_spine_model.cpp CompSpineModelLateUpdate, component priority 350), and no script call runs
+-- later. In the ability test world a steady swing kept the rope within 2 px of the drawn fist at 60 and 240 Hz;
+-- the first frames after a catch, while the grapple clip blends in, were off by that frame's pose change
+-- (up to 64 px at 60 Hz for 4 frames, 102 px on one 240 Hz frame hitch).
+local function hand_bone_position(self, name, actions, config)
+    -- A name that was not found is not asked for again (the lookup logs each failure).
+    if self._rope_hand_warned == name then return nil end
+    if not self._anim_is_spine then
+        hand_bone_missing(self, name, "the player is not a Spine hero.")
+        return nil
+    end
+    local ctx = self._bone_physics
+    local url = ctx and ctx.spine_url or SpineVisual.resolve()
+    local along = setting(actions, config, "rope_hand_bone_offset", nil)
+    local x = type(along) == "table" and tonumber(along.x) or 0
+    local y = type(along) == "table" and tonumber(along.y) or 0
+    local at = url and BoneCollision.get_bone_point(url, name, x, y)
+    if not at then
+        hand_bone_missing(self, name, "the Spine hero has no bone of that name (check the name in the rig, and"
+            .. " Create Go Bones on its Spine model).")
+    end
+    return at
+end
+
+-- Where the drawn rope starts: rope_hand_bone (moved by rope_hand_bone_offset in the bone's own space) for
+-- a Spine hero when it is named and found; otherwise the player's origin moved by rope_hand_offset (x
+-- toward the way the model faces, y up, base pixels that follow Player Size). Only the picture uses this
+-- point: the swing, the rope length, the rope check and the release all measure from the origin.
+function M.rope_start(self, actions, config, position)
+    position = position or self.pos or go.get_position()
+    local name = setting(actions, config, "rope_hand_bone", "")
+    if type(name) == "string" and name ~= "" then
+        local at = hand_bone_position(self, name, actions, config)
+        if at and self._rope_pose_turned and self._rope_aim and self._rope_aim.w >= 0.5
+            and not self._rope_aim.pose_yielded then
+            -- The pose read is last frame's, and the model has turned since (a half-turn about y, drawn
+            -- mirrored about the origin's x). An aimed arm points at a fixed point in the world, so its pose
+            -- mirrors at a turn: read through the new turn it lands on the wrong side of the body (90-106 px in
+            -- the ability test world). Mirrored back it is where the aimed fist was. An arm left to its clip keeps its
+            -- pose through a turn, so its reading is right as it is.
+            at = vmath.vector3(2 * position.x - at.x, at.y, at.z)
+        end
+        if at then return vmath.vector3(at.x, at.y, position.z) end
+    end
+    local offset = setting(actions, config, "rope_hand_offset", nil)
+    local x = type(offset) == "table" and tonumber(offset.x) or 0
+    local y = type(offset) == "table" and tonumber(offset.y) or 0
+    if x == 0 and y == 0 then return position end
+    local scale = tonumber(self._cfg and self._cfg.player_scale) or 1
+    local facing = (self._anim_facing or self.facing or 1) < 0 and -1 or 1
+    return vmath.vector3(position.x + x * scale * facing, position.y + y * scale, position.z)
+end
+
+-- Says once in the game's log why a rope_aim_ik name is not used.
+local function aim_name_missing(self, name)
+    self._rope_aim_refused = self._rope_aim_refused or {}
+    if self._rope_aim_refused[name] then return end
+    self._rope_aim_refused[name] = true
+    print(("[GRAPPLE] rope_aim_ik '%s': the Spine hero has no IK constraint of that name, so that arm keeps its clip's pose (player_actions.lua grapple).")
+        :format(tostring(name)))
+end
+
+-- Where an aimed arm rests at aim weight 0: straight ahead at the origin's height, as far away as the hook's
+-- point. That is where a grapple clip usually holds a reaching arm (the hero's: 869 px ahead, 14 px above his
+-- origin). Easing through it keeps the arm off a half-turn path: aimed up at the hook and hanging down in the
+-- next clip, the clip's fading IK flipped the hero's fist across in one frame (260 px in the ability test world).
+local function aim_rest(self, point)
+    local root = self.pos or go.get_position()
+    local facing = (self._anim_facing or self.facing or 1) < 0 and -1 or 1
+    local dx, dy = point.x - root.x, point.y - root.y
+    return root.x + facing * math.sqrt(dx * dx + dy * dy), root.y
+end
+
+-- Aims the arms that hold the rope (rope_aim_ik: the Spine hero's IK constraint names) at the hook while it
+-- flies (its hit point) and while it holds (the anchor). spine.set_ik_target_position takes a world position
+-- and applies it once, in the Spine model's next late update, after the clip has posed the skeleton
+-- (extension-spine 4.9.3 comp_spine_model.cpp ApplyIKTargets): it wins over a clip that keys the same target,
+-- and stopping the calls gives the arm back to the clip. Not reset_ik_target: that removes only game-object
+-- targets and raises an error for a constraint that has none.
+--
+-- The ease (rope_aim_ease_s): one weight rises from 0 to 1 over that time from the throw or the catch and falls
+-- back to 0 after a let-go, a lost rope or an impact; the target moves between the rest point (aim_rest) and
+-- the hook's point with it, and the calls stop at 0. Death, water, a climb or a room change give the arm back
+-- at once: their own clips take it. The weight is in seconds, so 60 and 240 Hz ease alike.
+--
+-- An attack made while the hook holds or flies plays its own clip over the swing, and a clip that poses the
+-- rope arm keeps it while the attack runs: no target is set, so the clip's own IK targets pose that arm, and
+-- the aim comes back at its weight when the attack ends. Aimed at the ring, the arm that casts the hero's shot
+-- stayed up on the rope and the shot's spark burst at that glove (plan row GC-31, a play sitting, step
+-- 55: "appears to be exploding in his hand"). A clip that leaves the constraints at mix 0 looks the same.
+function M.aim_arms(self, actions, config, dt)
+    local names = setting(actions, config, "rope_aim_ik", nil)
+    if type(names) ~= "table" or names[1] == nil or not self._anim_is_spine then
+        self._rope_aim = nil
+        return
+    end
+    local SP = rawget(_G, "spine")
+    if not (SP and SP.set_ik_target_position) then return end
+    local hook = self._grapple_hook
+    local point = (self._grapple_active and self._grapple_anchor) or (hook and hook.hit and hook.hit.position)
+    local ease = math.max(0, tonumber(setting(actions, config, "rope_aim_ease_s", 0)) or 0)
+    local step = ease > 0 and math.max(0, dt or 0) / ease or 1
+    local aim = self._rope_aim
+    if point then
+        aim = aim or {w = 0}
+        aim.point = vmath.vector3(point.x, point.y, 0)
+        aim.w = math.min(1, aim.w + step)
+        self._rope_aim = aim
+    else
+        if not aim then return end
+        aim.w = aim.w - step
+        if aim.w <= 1e-9 or self._is_dead or self._in_water or self._in_climb
+            or self._grapple_release_kind == "room" then
+            self._rope_aim = nil
+            return
+        end
+    end
+    -- rope_start reads last frame's pose: whether that pose was aimed or the attack clip's.
+    aim.pose_yielded = aim.yielded
+    aim.yielded = (point ~= nil and self._attack ~= nil) or nil
+    if aim.yielded then return end
+    local ctx = self._bone_physics
+    local url = ctx and ctx.spine_url or SpineVisual.resolve()
+    if not url then return end
+    local rx, ry = aim_rest(self, aim.point)
+    local at = vmath.vector3(rx + (aim.point.x - rx) * aim.w, ry + (aim.point.y - ry) * aim.w, 0)
+    for _, name in ipairs(names) do
+        if not (self._rope_aim_refused and self._rope_aim_refused[name]) then
+            local ok = pcall(SP.set_ik_target_position, url, name, at)
+            if not ok then aim_name_missing(self, name) end
+        end
+    end
+end
+
+function M.draw_rope(self, actions, config, dt)
     -- These modes bypass normal movement, so discard both the old anchor
     -- and any release carry before they can resume ordinary movement.
     if (self._grapple_active or self._grapple_hook or (self._grapple_carry_t or 0) > 0)
         and (self._is_dead or self._in_water or self._in_climb) then
         M.clear(self)
     end
+    M.aim_arms(self, actions, config, dt)
+    -- Whether the model turned since the Spine pose that rope_start reads was made (last frame's facing).
+    local facing = (self._anim_facing or self.facing or 1) < 0 and -1 or 1
+    self._rope_pose_turned = self._rope_pose_facing ~= nil and self._rope_pose_facing ~= facing
+    self._rope_pose_facing = facing
     if not setting(actions, config, "rope_enabled", false) then return end
     local position = self.pos or go.get_position()
-    local anchor = self._grapple_hook and M.hook_tip(self._grapple_hook)
-        or (self._grapple_active and self._grapple_anchor) or position
+    local hook = self._grapple_hook
+    local shown = hook or self._grapple_active
+    local start = shown and M.rope_start(self, actions, config, position) or position
+    local anchor = position
+    if hook then
+        -- The hook leaves the hand: its flight is drawn from where it was thrown (the origin at the cast)
+        -- moved by the hand's offset from the origin in the first frame drawn. No hand set: the origin.
+        if not hook.drawn_from then
+            hook.drawn_from = vmath.vector3(hook.from.x + start.x - position.x,
+                hook.from.y + start.y - position.y, hook.from.z)
+        end
+        anchor = M.hook_tip(hook, hook.drawn_from)
+    elseif self._grapple_active and self._grapple_anchor then
+        anchor = self._grapple_anchor
+    end
     local color = setting(actions, config, "rope_color", { 1, 1, 1, 1 })
-    go.set("#grapple_rope", "rope_start", vmath.vector4(position.x, position.y,
+    go.set("#grapple_rope", "rope_start", vmath.vector4(start.x, start.y,
         position.z + setting(actions, config, "rope_z", 0.15),
         setting(actions, config, "rope_width_px", 3)))
     go.set("#grapple_rope", "rope_end", vmath.vector4(anchor.x, anchor.y, 0,

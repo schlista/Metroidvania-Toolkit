@@ -1019,4 +1019,17 @@ M.register_provider("map_discovery", {
     description = "Visited rooms and persistent fog of war",
 })
 
+-- The registry is ready even though require is still finishing this chunk.
+local pending = Util.take_pending_checkpoint_providers()
+while #pending > 0 do
+    for _, entry in ipairs(pending) do
+        local ok, err = pcall(M.register_provider, entry.id, entry.provider)
+        if not ok then
+            _orig_print(string.format("[CHECKPOINT] Provider %q registration failed: %s",
+                tostring(entry.id), tostring(err)))
+        end
+    end
+    pending = Util.take_pending_checkpoint_providers()
+end
+
 return M

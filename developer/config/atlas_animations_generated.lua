@@ -240,6 +240,7 @@ return {
             ["climb"] = true,
             ["cold_resistance"] = true,
             ["collect"] = true,
+            ["color_orb_idle"] = true,
             ["compact_form"] = true,
             ["cooldown"] = true,
             ["crouch"] = true,

@@ -3,7 +3,7 @@
 
 local Util = require "mvtk.core.util"
 local Debug = Util.require_config("developer.config.debug_config", { global = {}, gameplay = {} })
-local Config = Util.require_config("developer.config.resolved_config")
+local CONFIG_MODULE = "developer.config.resolved_config"
 local Checkpoint = require "mvtk.core.checkpoint"
 local Settings = require "mvtk.core.settings"
 
@@ -13,7 +13,19 @@ local save_log = Util.make_debug_log("[SAVE]", function()
     return (Debug.global and Debug.global.enable) or (Debug.gameplay and Debug.gameplay.save_manager)
 end)
 
-local SAVE_SLOTS = (Config.progression and Config.progression.saves and Config.progression.saves.max_slots) or 3
+local Config, save_slots, auto_save_interval
+local function save_config()
+    if not Config then
+        Config = Util.require_config(CONFIG_MODULE, nil)
+        if Config then
+            local saves = Config.progression and Config.progression.saves
+            save_slots = (saves and saves.max_slots) or 3
+            -- A value <= 0 disables wall-clock saves only.
+            auto_save_interval = (saves and saves.autosave_interval) or 30
+        end
+    end
+    return Config
+end
 
 local function resolve_slot(slot)
     if slot == nil then return Checkpoint.slot or 1 end
@@ -21,12 +33,10 @@ local function resolve_slot(slot)
 end
 
 local function valid_slot(slot)
-    return type(slot) == "number" and slot == slot and slot % 1 == 0 and slot >= 1 and slot <= SAVE_SLOTS
+    return type(slot) == "number" and slot == slot and slot % 1 == 0 and slot >= 1
+        and save_config() ~= nil and slot <= save_slots
 end
 
--- A value <= 0 disables wall-clock saves. Progression/checkpoint events still
--- save normally, avoiding a synchronous disk write in the middle of movement.
-local AUTO_SAVE_INTERVAL = (Config.progression and Config.progression.saves and Config.progression.saves.autosave_interval) or 30
 local auto_save_timer = 0
 local TOMBSTONE_FLAG = "__deleted"
 
@@ -64,6 +74,7 @@ local function load_slot_data(slot)
 end
 
 function M.init()
+    if not save_config() then return false, "save_config_unavailable" end
     -- A new game session restores disk state; final() must retain these so
     -- late game_exit writes and death-menu Quit cannot capture test state.
     Checkpoint.resume_saves("dev_tools")
@@ -86,7 +97,7 @@ function M.init()
         -- Try to load last used slot
         local last = Checkpoint.last_slot and Checkpoint.last_slot() or nil
         if last then
-            current_slot = math.max(1, math.min(SAVE_SLOTS, last))
+            current_slot = math.max(1, math.min(save_slots, last))
         end
     end
     
@@ -316,7 +327,8 @@ function M.update_save_data(key, value)
 end
 
 function M.on_room_changed(previous,current)
-    local saves=Config.progression and Config.progression.saves or {}
+    local config = save_config()
+    local saves = config and config.progression and config.progression.saves or {}
     if previous and current and previous~=current and saves.autosave_on_room_change==true then
         return Checkpoint.autosave("room_change")
     end
@@ -325,16 +337,17 @@ end
 
 function M.update(dt)
     if Checkpoint.is_save_suspended() and not Checkpoint.is_save_suspended_by("dev_tools") then return end
+    if not (Config or save_config()) then return end
     local settings_data = Settings.data()
     local autosave_allowed = not (Config.progression and Config.progression.saves and Config.progression.saves.autosave_enabled == false)
-    if AUTO_SAVE_INTERVAL > 0
+    if auto_save_interval > 0
         and autosave_allowed
         and settings_data
         and settings_data.gameplay
         and settings_data.gameplay.auto_save
     then
         auto_save_timer = auto_save_timer + dt
-        if auto_save_timer >= AUTO_SAVE_INTERVAL then
+        if auto_save_timer >= auto_save_interval then
             M.save_game()
             auto_save_timer = 0
         end

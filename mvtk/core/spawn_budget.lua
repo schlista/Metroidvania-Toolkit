@@ -11,6 +11,8 @@
 --                  oldest enemy shot is returned for deletion; player shots
 --                  go only when no enemy shot remains. Nothing is recycled
 --                  while a boss arena is locked, so boss patterns stay whole.
+--   runtime_attack Bombs and melee zones are tracked for restart cleanup,
+--                  without counting against the projectile cap.
 --   damage_number  Gamefeel.damage_number asks allow() before it creates
 --                  one; a skipped number is cosmetic.
 --
@@ -34,7 +36,7 @@ M.KINDS = { projectile = true, damage_number = true }
 -- enemy shot as it is fired.
 local MIN_CAP = { projectile = 1, damage_number = 0 }
 
-local live = {}
+local live, retired_attacks = {}, {}
 local cached_caps, cached_revision
 
 local function bucket(kind)
@@ -110,10 +112,11 @@ end
 -- anything else counts as an enemy shot. Returns a list of ids the caller
 -- must delete to get back under the cap, or nil. Entering twice is harmless.
 function M.enter(kind, id, opts)
-    if not M.KINDS[kind] or id == nil then return nil end
+    if (not M.KINDS[kind] and kind ~= "runtime_attack") or id == nil then return nil end
     local b = bucket(kind)
     if b.info[id] then return nil end
-    b.info[id] = { owner = type(opts) == "table" and opts.owner or "enemy" }
+    b.info[id] = { owner = type(opts) == "table" and opts.owner or "enemy",
+        source = type(opts) == "table" and opts.source or nil }
     b.list[#b.list + 1] = id
     b.count = b.count + 1
     if kind ~= "projectile" then return nil end
@@ -123,6 +126,7 @@ function M.enter(kind, id, opts)
     while b.count > cap do
         local victim = oldest(b)
         if victim == nil then break end
+        if b.info[victim].source then retired_attacks[victim] = true end
         remove(b, victim)
         victims[#victims + 1] = victim
     end
@@ -133,11 +137,51 @@ end
 function M.leave(kind, id)
     local b = live[kind]
     if b and id ~= nil then remove(b, id) end
+    if (kind == "projectile" or kind == "runtime_attack") and id ~= nil then retired_attacks[id] = nil end
 end
+
+-- Retire an absent enemy's shots immediately, including queued impacts before
+-- the caller's end-of-frame deletion. Source URLs identify the object/socket.
+function M.retire_projectiles(source)
+    local shots, b = {}, live.projectile
+    if not b then return shots end
+    for i = #b.list, 1, -1 do
+        local id = b.list[i]
+        local actor = b.info[id].source
+        if actor and actor.path == source.path and actor.socket == source.socket then
+            retired_attacks[id] = true
+            shots[#shots + 1] = id
+            remove(b, id)
+        end
+    end
+    return shots
+end
+
+-- Retire before returning the ids so deferred deletes cannot deliver hits.
+function M.retire_attacks()
+    local ids = {}
+    for _, kind in ipairs({ "projectile", "runtime_attack" }) do
+        local b = live[kind]
+        if b then
+            for _, id in ipairs(b.list) do
+                retired_attacks[id] = true
+                ids[#ids + 1] = id
+            end
+            live[kind] = nil
+        end
+    end
+    return ids
+end
+
+function M.attack_retired(id)
+    return retired_attacks[id] == true
+end
+
+M.projectile_retired = M.attack_retired
 
 -- Forget every live object (a new session starts with an empty world).
 function M.reset()
-    live = {}
+    live, retired_attacks = {}, {}
 end
 
 -- GameplayServices hook: each session starts with nothing counted.

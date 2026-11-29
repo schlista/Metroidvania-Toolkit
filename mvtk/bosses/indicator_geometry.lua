@@ -1,11 +1,12 @@
 -- Geometry shared by warnings and the executors that own the hit tests.
+local AttackScale = require "mvtk.bosses.attack_scale"
 local Confinement = require "mvtk.bosses.boss_confinement"
 local Schema = require "mvtk.bosses.attack_pattern_schema"
 local Defaults = require("mvtk.core.util").require_config("developer.config.boss_defaults", {})
 local M = {}
 
-function M.clearance(aoe)
-    return Schema.slam_dodge_height(aoe, Defaults)
+function M.clearance(aoe, pattern)
+    return Schema.slam_dodge_height(aoe, Defaults, pattern)
 end
 
 function M.floor_band(floor_y, height)
@@ -45,8 +46,8 @@ function M.beam(boss, pattern, defaults, origin, detection, geometry)
         if player then direction = geometry.aim_vector(origin, player) end
     end
     return direction,
-        beam.length or defaults.default_beam_length,
-        beam.width or defaults.default_beam_width
+        beam.length or AttackScale.attack_value(pattern, "default_beam_length", defaults.default_beam_length),
+        beam.width or AttackScale.attack_value(pattern, "default_beam_width", defaults.default_beam_width)
 end
 
 function M.wave_band(step, thickness, index)
@@ -64,9 +65,11 @@ function M.hazard_attack(pattern, defaults)
             -- The unnamed legacy hazard remains a one-shot hit at the player.
             target = "player",
             radius = hazard.radius or (hazard.width and hazard.width * 0.25)
-                or (hazard.count and math.max(48, hazard.count * 18)) or defaults.default_aoe_radius,
+                or AttackScale.hazard_radius(pattern, hazard.count)
+                or AttackScale.attack_value(pattern, "default_aoe_radius", defaults.default_aoe_radius),
             delay = hazard.telegraph_duration or hazard.delay or 0,
-            knockback = hazard.knockback or pattern.knockback or defaults.default_aoe_knockback,
+            knockback = hazard.knockback or pattern.knockback or
+                AttackScale.attack_value(pattern, "default_aoe_knockback", defaults.default_aoe_knockback),
         },
     }
 end
@@ -74,7 +77,8 @@ end
 function M.charge_target(start_x, target_x, pattern, arena, epsilon, boss)
     local bounds = arena and arena.bounds
     if bounds and tonumber(bounds.x) and tonumber(bounds.width) then
-        local padding = math.max(0, tonumber(pattern.edge_padding) or 72)
+        local padding = math.max(0, tonumber(pattern.edge_padding)
+            or AttackScale.attack_value(pattern, "default_charge_edge_padding", 72))
         local left, right = bounds.x + padding, bounds.x + bounds.width - padding
         if right > left and start_x >= left - epsilon and start_x <= right + epsilon then
             target_x = math.max(left, math.min(right, target_x))
@@ -90,15 +94,17 @@ function M.charge_target(start_x, target_x, pattern, arena, epsilon, boss)
 end
 
 function M.charge_extents(pattern, defaults)
-    return math.max(0, tonumber(pattern.hitbox_half_width) or 72),
+    return math.max(0, tonumber(pattern.hitbox_half_width)
+            or AttackScale.attack_value(pattern, "default_charge_half_width", 72)),
         math.max(0, tonumber(pattern.hitbox_half_height or pattern.width)
-            or defaults.default_melee_height or 80)
+            or AttackScale.attack_value(pattern, "default_melee_height", defaults.default_melee_height or 80))
 end
 
 function M.grab_box(pattern, defaults)
     local grab = pattern.grab or {}
-    return grab.reach or pattern.range or defaults.default_melee_width,
-        grab.width or defaults.default_melee_width, grab.height or defaults.default_melee_height
+    local width = AttackScale.attack_value(pattern, "default_melee_width", defaults.default_melee_width)
+    return grab.reach or pattern.range or width, grab.width or width,
+        grab.height or AttackScale.attack_value(pattern, "default_melee_height", defaults.default_melee_height)
 end
 
 return M

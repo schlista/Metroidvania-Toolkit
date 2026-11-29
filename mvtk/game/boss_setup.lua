@@ -257,6 +257,7 @@ function M.configure(opts)
     coerce_bool = opts.coerce_bool or coerce_bool
     Util = opts.Util or Util
     post_play_cutscene = opts.post_play_cutscene or post_play_cutscene
+    M.is_practising = opts.is_practising or M.is_practising
     main_log = opts.main_log or main_log
     parse_drop_table = opts.parse_drop_table or parse_drop_table
     merge_drop_tables = opts.merge_drop_tables or merge_drop_tables
@@ -956,6 +957,25 @@ function M.leave_room(self, room_id, reason)
     return reset or 0
 end
 
+-- Dispatch after regular updates and their messages. Any earlier scene has
+-- already acquired pause, including one that the cutscene manager dequeued
+-- this draw. This keeps our own request out of its pending queue.
+function M.play_pending_opening(self)
+    local openings = self.boss_openings
+    if not openings or #openings == 0 or require("mvtk.core.pause").get()
+        or require("mvtk.rooms.input_controller").get_blocked() then return end
+    local manager = require "mvtk.bosses.boss_manager"
+    while #openings > 0 do
+        local opening = table.remove(openings, 1)
+        local boss = manager.get_boss(opening.boss_id)
+        if boss and not boss.defeated then
+            boss.opening_pending = false
+            post_play_cutscene(opening.scene)
+            return
+        end
+    end
+end
+
 function M.trigger_boss_fight(self, boss_id)
     if not boss_id or not self.boss_spawns then
         return
@@ -973,16 +993,12 @@ function M.trigger_boss_fight(self, boss_id)
         return
     end
 
-    -- Play intro cutscene if specified
-    if boss_data.intro_cutscene and M.is_group_intro_lead(self, boss_id, boss_data) then
-        post_play_cutscene(boss_data.intro_cutscene)
-    end
-
     -- Use BossManager for proper boss spawning
     local ok_boss, BossManager = pcall(require, "mvtk.bosses.boss_manager")
     local props = M.build_effective_boss_props(self, boss_data)
     local boss_preset = M.resolve_boss_preset_id(props, boss_data)
     if ok_boss and BossManager and BossManager.spawn_boss then
+        local Intro = require "mvtk.bosses.boss_intro"
         -- Build custom config from Tiled properties
         local arena_id = props.arena_id or boss_data.arena_id
         local boss_name = M.resolve_boss_display_name(props, boss_data)
@@ -996,6 +1012,9 @@ function M.trigger_boss_fight(self, boss_id)
             boss_name = boss_name,
             defeat_cutscene = optional_id(boss_data.defeat_cutscene or props.defeat_cutscene),
         }
+        if boss_data.intro_cutscene and M.is_group_intro_lead(self, boss_id, boss_data) then
+            custom_config.intro_cutscene = boss_data.intro_cutscene
+        end
         if boss_preset then
             custom_config.boss_preset = boss_preset
         end
@@ -1007,9 +1026,7 @@ function M.trigger_boss_fight(self, boss_id)
         end
         local feet_offset = tonumber(props.feet_offset)
         if feet_offset and feet_offset > 0 then custom_config.feet_offset = feet_offset end
-        if props.boss_visual_type and props.boss_visual_type ~= "" then
-            custom_config.boss_visual_type = props.boss_visual_type
-        end
+        custom_config.boss_visual_type = Intro.override(props.boss_visual_type)
         if props.visual_component and props.visual_component ~= "" then
             custom_config.visual_component = props.visual_component
         end
@@ -1048,9 +1065,7 @@ function M.trigger_boss_fight(self, boss_id)
         if damage_resistance_override and damage_resistance_override > 0 then
             custom_config.damage_resistance = damage_resistance_override
         end
-        if props.intro_animation and props.intro_animation ~= "" then
-            custom_config.intro_animation = props.intro_animation
-        end
+        custom_config.intro_animation = Intro.override(props.intro_animation)
         if props.show_health_bar ~= nil then
             custom_config.show_health_bar = Util.to_bool(props.show_health_bar, true)
         elseif boss_data.show_health_bar ~= nil then
@@ -1072,6 +1087,7 @@ function M.trigger_boss_fight(self, boss_id)
             custom_config.boss_tag = require("mvtk.bosses.boss_identity").placed(boss_data, boss_data.id)
             custom_config.boss_id = custom_config.boss_tag
             custom_config.spawn_id = custom_config.boss_tag
+            custom_config.skip_intro = M.is_practising and M.is_practising(custom_config.spawn_id)
         end
         if boss_data.phase_config then
             custom_config.phase_config = boss_data.phase_config
@@ -1116,6 +1132,10 @@ function M.trigger_boss_fight(self, boss_id)
 
         if spawned_id then
             boss_data.active_boss_id = spawned_id
+            if custom_config.intro_cutscene then
+                self.boss_openings = self.boss_openings or {}
+                self.boss_openings[#self.boss_openings + 1] = {boss_id = spawned_id, scene = custom_config.intro_cutscene}
+            end
             main_log(string.format("[MAIN] Boss spawned via BossManager: %s (id: %s)",
                 tostring(boss_name), tostring(spawned_id)))
 
@@ -1129,18 +1149,14 @@ function M.trigger_boss_fight(self, boss_id)
                     if boss_preset and boss_preset ~= "" then
                         spawn_props.boss_type = boss_preset
                     end
-                    if props.boss_visual_type and props.boss_visual_type ~= "" then
-                        spawn_props.boss_visual_type = props.boss_visual_type
-                    end
+                    spawn_props.boss_visual_type = custom_config.boss_visual_type
                     if props.visual_component and props.visual_component ~= "" then
                         spawn_props.visual_component = props.visual_component
                     end
                     if boss_health_override and boss_health_override > 0 then
                         spawn_props.boss_health = boss_health_override
                     end
-                    if props.intro_animation and props.intro_animation ~= "" then
-                        spawn_props.intro_animation = props.intro_animation
-                    end
+                    spawn_props.intro_animation = custom_config.intro_animation
                     local ok_spawn, instance = pcall(factory.create, factory_url, spawn_position, nil, spawn_props, 1)
                     if ok_spawn then
                         boss_data.active_boss_url = instance
@@ -1151,6 +1167,11 @@ function M.trigger_boss_fight(self, boss_id)
                 else
                     main_log("[MAIN] Boss factory not found on main_go; skipping boss GO spawn")
                 end
+            end
+            if not boss_data.active_boss_url and BossManager.get_boss then
+                -- With no actor there is no clip to wait for.
+                local record = BossManager.get_boss(spawned_id)
+                if record then record.intro_active = false end
             end
         else
             main_log(string.format("[MAIN] BossManager.spawn_boss failed for boss '%s'",

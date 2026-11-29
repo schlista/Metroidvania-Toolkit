@@ -1930,7 +1930,7 @@ nodes {
 
 nodes {
   position {
-    y: -170.0
+    y: -164.0
   }
   size {
     x: 900.000000000
@@ -1953,7 +1953,7 @@ nodes {
   }
   position {
     x: -425.000000000
-    y: -170.0
+    y: -164.0
   }
   size {
     x: 404.444444355
@@ -1971,7 +1971,47 @@ nodes {
 }
 nodes {
   position {
-    y: -220.0
+    y: -201.0
+  }
+  size {
+    x: 900.0
+    y: 32.0
+  }
+  color {
+    x: 0.22
+    y: 0.22
+    z: 0.28
+  }
+  type: TYPE_BOX
+  id: "btn_frame_rate_limit"
+  parent: "page_graphics"
+  inherit_alpha: true
+}
+nodes {
+  scale {
+    x: 1.285714286
+    y: 1.285714286
+  }
+  position {
+    x: -425.0
+    y: -201.0
+  }
+  size {
+    x: 404.444444355
+    y: 21.777777773
+  }
+  type: TYPE_TEXT
+  text: "Frame rate limit"
+  font: "main"
+  id: "btn_frame_rate_limit_label"
+  pivot: PIVOT_W
+  parent: "page_graphics"
+  inherit_alpha: true
+  font_size: 14
+}
+nodes {
+  position {
+    y: -238.0
   }
   size {
     x: 900.000000000
@@ -1994,7 +2034,7 @@ nodes {
   }
   position {
     x: -425.000000000
-    y: -220.0
+    y: -238.0
   }
   size {
     x: 404.444444355

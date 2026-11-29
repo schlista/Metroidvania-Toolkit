@@ -90,6 +90,16 @@ function M.merge(dst, src)
     return dst
 end
 
+function M.color_base_issue(value, channels)
+    if type(value) ~= "number" or type(channels) ~= "table" then return nil end
+    for _, channel in pairs(channels) do
+        local first = type(channel) == "table" and type(channel.levels) == "table" and channel.levels[1]
+        if type(first) == "number" and value > first then
+            return "Grey world saturation must be at or below the first level of every channel in developer/config/world_colors.lua."
+        end
+    end
+end
+
 local function get(tbl, path)
     for part in path:gmatch("[^.]+") do
         if type(tbl) ~= "table" then return nil end
@@ -303,7 +313,7 @@ end
 field("difficulty_selection", "difficulty.selection", "string", "Selection mode", "fixed uses the default; new_game asks on an empty slot; anytime also allows changes from Pause.")
 M.fields.difficulty_selection.choices = { "fixed", "new_game", "anytime" }
 M.fields.difficulty_selection.values = { fixed = true, new_game = true, anytime = true }
-field("difficulty_default", "difficulty.current", "string", "Default profile", "Starting profile; an unavailable saved or default profile falls back to the authored default.")
+field("difficulty_default", "difficulty.current", "string", "Default profile", "Starting profile. An unavailable profile falls back to the authored default. The selected profile's Damage taken factor applies to incoming nonlethal damage, including enemy and boss hits, hazards and status ticks. A placed Enemy's Difficulty Override also scales its own hits.")
 -- Choices guide the editor; no strict values, so deleting a custom profile
 -- cannot prevent an older published settings document from booting.
 M.fields.difficulty_default.choices = {}
@@ -361,9 +371,9 @@ end
 number("champion_health_mult", "enemy_defaults.champion.health_mult", "Health multiplier", 0.001, 1000,
     "Champion health factor, stacked once with Elite and difficulty. Applies when the enemy is prepared for play.")
 number("champion_damage_mult", "enemy_defaults.champion.damage_mult", "Damage multiplier", 0.001, 1000,
-    "Champion contact damage factor, stacked once with Elite and difficulty.")
-number("champion_engage_range", "enemy_defaults.champion.engage_range", "Engage range (world px)", 0, 100000,
-    "Distance to the player before a champion engages in the current room, after the doorway is clear. 0 means the whole room; Tiled Champion engage range -1 inherits this value.")
+    "Scales all the champion's hits, including enrage attacks and combat-death effects. Multiplies the placed Enemy's Damage mult, Difficulty Override and Elite factor. Status damage has its own settings.")
+number("champion_engage_range", "enemy_defaults.champion.engage_range", "Engage range (px at World scale 1)", 0, 100000,
+    "Distance to the player (px at World scale 1) before a champion engages in the current room, after the doorway is clear. 0 means the whole room; Tiled Champion engage range -1 inherits this value.")
 do
     local config = require("developer.config.enemy_defaults").champion
     for _, name in ipairs({"health_mult", "damage_mult", "engage_range"}) do
@@ -372,7 +382,7 @@ do
     M.fields.champion_health_mult.step = 0.1
     M.fields.champion_damage_mult.step = 0.1
     M.fields.champion_engage_range.step = 16
-    M.fields.champion_engage_range.units = "world px"
+    M.fields.champion_engage_range.units = "px"
 end
 M.element_fields = {}
 do
@@ -419,6 +429,9 @@ M.fields.enemy_ledge_behavior.values = { stop=true, fall=true, fall_when_chasing
 number("enemy_fall_gravity", "enemy_defaults.fall_gravity_tiles", "Enemy fall gravity (tiles/s²)", 0.01, 200,
     "Downward acceleration in tiles per second squared for falling ground enemies; uses the imported tile height.")
 M.fields.enemy_fall_gravity.step = 0.5
+number("enemy_world_scale", "enemy_defaults.world_scale", "World scale", 0, 8,
+    "Scales enemy distances and speeds, and boss attack shapes, ranges and movement. 0 uses your tile height ÷ 64 (2 on 128 px tiles). Values typed on a placed Enemy, Boss or Boss Phase are already in world pixels. Art size is separate.")
+M.fields.enemy_world_scale.step = 0.05
 field("enemy_respawn_policy", "enemy_defaults.respawn_policy", "string", "Enemy respawn",
     "Default for placed enemies: always returns on room entry; room_reload on rebuild; save after Save Point rest, death or load; never stays defeated in saved Flags. Checkpoints save without reviving save enemies. Tiled On defeat > Respawn and archetype settings take precedence.")
 M.fields.enemy_respawn_policy.choices = { "always", "room_reload", "save", "never" }
@@ -833,6 +846,19 @@ for _, key in ipairs({"random_drops_chance", "random_drops_weapons", "random_dro
 end
 
 boolean("powerups_enabled", "powerups.enabled", "Power-ups", "Enable temporary world pickups. Timers stop while paused and clear at death. Configure names, effects and duration in powerups.lua.")
+boolean("world_colors_enabled", "world_colors.enabled", "Enabled",
+    "Start the world grey and restore colour through Color Orbs and rewards. Set channel hues, bands, levels, names and sounds in developer/config/world_colors.lua.")
+number("world_colors_base_saturation", "world_colors.base_saturation", "Grey world saturation", 0, 1,
+    "How much colour unrestored parts of the world keep. Use 0 for full greyscale and 1 for original colours. Keep this at or below each channel's first level in world_colors.lua.")
+number("world_colors_transition_time", "world_colors.transition_time", "Colour change time", 0, 10,
+    "Seconds for the picture to change when a colour level is gained. Use 0 for an instant change.")
+boolean("world_colors_danger_shapes_keep_color", "world_colors.danger_shapes_keep_color", "Danger shapes keep their colour",
+    "With colour restoration enabled and Curvature at 0, boss danger shapes keep their colour and draw over characters and dark-room shading. Turn this off to give them the world's colour and draw order.")
+M.fields.world_colors_base_saturation.step = 0.05
+M.fields.world_colors_transition_time.step = 0.1
+for _, key in ipairs({"world_colors_base_saturation", "world_colors_transition_time", "world_colors_danger_shapes_keep_color"}) do
+    M.fields[key].applies_when = {"world_colors_enabled"}
+end
 boolean("completion_enabled", "completion_tracking.enabled", "Enabled", "Derive weighted completion from the published world census. Configure category weights in completion_tracking.lua.")
 boolean("completion_show_on_ending", "completion_tracking.show_on_ending", "Show on ending", "Capture the completion percentage on the first ending page.")
 boolean("completion_show_in_journal", "completion_tracking.show_in_journal", "Show in Journal", "Show category counts and the percentage in Journal > Records.")
@@ -882,6 +908,11 @@ boolean("ng_plus_carry_equipment", "new_game_plus.carry.equipment", "Carry equip
     "Keep owned weapons, charms, equipped gear, charm slots and weapon tiers.")
 boolean("ng_plus_carry_currency", "new_game_plus.carry.currency", "Carry currency",
     "Keep the wallet and bank balance in the next cycle.")
+boolean("ng_plus_carry_colors", "new_game_plus.carry.colors", "Carry colour levels",
+    "Keep restored colour levels in the next cycle. Color Orbs can be collected again.")
+M.fields.ng_plus_carry_colors.applies_when = {"ng_plus_enabled"}
+M.fields.ng_plus_carry_colors.visible_when_config = "world_colors.enabled"
+M.fields.ng_plus_carry_colors.optional_baseline = true -- Older projects omit this switch and reset colours.
 for _, key in ipairs({"ng_plus_enemy_health_mult", "ng_plus_damage_taken_mult", "ng_plus_carry_equipment", "ng_plus_carry_currency"}) do
     M.fields[key].applies_when = {"ng_plus_enabled"}
 end
@@ -1017,11 +1048,14 @@ end
 local defaults = {
     ng_plus_enabled=false, ng_plus_enemy_health_mult=1.5, ng_plus_damage_taken_mult=1.5,
     ng_plus_carry_level=true, ng_plus_carry_equipment=true, ng_plus_carry_currency=true,
+    ng_plus_carry_colors=false,
     extras_enabled=false, extras_notify=true, extras_show_locked=true,
     extras_jukebox=true, extras_gallery=true, extras_credits=true,
     charms_enabled=false, charms_base_slots=3, charms_max_slots=9,
     random_drops_enabled=false, random_drops_chance=0.02, random_drops_weapons=true, random_drops_charms=true, random_drops_upgrades=true,
     crafting_enabled=false, powerups_enabled=false, weapons_enabled=false, weapons_quick_switch=true, weapons_starting="training_blade",
+    world_colors_enabled=false, world_colors_base_saturation=0, world_colors_transition_time=1.5,
+    world_colors_danger_shapes_keep_color=true,
     completion_enabled=false, completion_show_on_ending=true, completion_show_in_journal=true,
     quests_enabled=false, quests_notify=true,
     goals_enabled=false, goals_hint_reveals_target=true,
@@ -1035,6 +1069,7 @@ local defaults = {
     enemy_cap_per_room=25,
     enemy_ledge_behavior="stop",
     enemy_fall_gravity=require("developer.config.enemy_defaults").fall_gravity_tiles,
+    enemy_world_scale=0,
     enemy_respawn_policy="room_reload",
     enemy_autosave_on_permanent_defeat=false,
     lantern_radius=280, lantern_intensity=0.9, lantern_flicker=0.08, lantern_min_darkness=0.2,

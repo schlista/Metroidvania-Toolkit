@@ -2,7 +2,12 @@
 -- Death fees are committed against the restored checkpoint snapshot, never
 -- against unsaved gains in the dying player's runtime inventory.
 local Util = require "mvtk.core.util"
-local Config = Util.require_config("developer.config.resolved_config")
+local CONFIG_MODULE = "developer.config.resolved_config"
+local loaded_config
+local function resolved_config()
+    loaded_config = loaded_config or Util.require_config(CONFIG_MODULE, nil)
+    return loaded_config
+end
 local Checkpoint = require "mvtk.core.checkpoint"
 local Inventory = require "mvtk.core.inventory"
 local SafeGround = require "mvtk.player.safe_ground"
@@ -17,7 +22,8 @@ local FACTORY_URL = "main:/room_manager#death_drop_factory"
 local SUSPENSION = "pending_death"
 
 local function settings()
-    return (Config.progression and Config.progression.death) or {}
+    local Config = loaded_config or resolved_config()
+    return (Config and Config.progression and Config.progression.death) or {}
 end
 local function delete_instance()
     -- Provider apply can run in a GUI (Continue/Quit). Removal belongs to the

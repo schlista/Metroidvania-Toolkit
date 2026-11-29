@@ -194,6 +194,9 @@ end
 -- than staring at a blank screen.
 local LOAD_TIMEOUT_S = 15.0
 function update(self, dt)
+  -- Ends this frame's input for the controller triggers' shared state on every screen, title
+  -- and menus included, not only while a player updates (input_controller.lua next_frame).
+  require("mvtk.rooms.input_controller").next_frame("boot")
   PlatformServices.update(dt)
   if self.active == GAME_CP then Pause.update(dt, true) end
   if self._menu_manager then
@@ -207,6 +210,18 @@ function update(self, dt)
         tostring(self.target), LOAD_TIMEOUT_S))
     end
   end
+end
+
+-- The reporter of last resort (plan rows GC-21 and GC-22, third round). This host holds input
+-- focus in the boot world for its collection proxies for the whole session, and Defold calls
+-- every component of a focused game object, this script after the proxies, even when the
+-- game world consumed the action (gameobject.cpp DispatchInput). So every controller sample
+-- that boot screens above it do not consume reaches here: while loading, between Try Again
+-- and the player's return, under a dead player, in Extras and the Layout Editor. It reports
+-- each one, connections and removals included, and never consumes anything.
+function on_input(self, action_id, action)
+  require("mvtk.rooms.input_controller").note_device(action_id, action)
+  return false
 end
 
 function on_message(self, message_id, message, sender)

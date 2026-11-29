@@ -10,11 +10,18 @@ local SafeRequire = require "mvtk.core.safe_require"
 -- so a named load stayed nil all session (AUDIT_BUILD_BUNDLING row 2).
 local Gamefeel = require "mvtk.core.gamefeel"
 local SettingsDefaults = Util.require_config("developer.config.settings_defaults")
-local Config = Util.require_config("developer.config.resolved_config")
+local CONFIG_MODULE = "developer.config.resolved_config"
+local loaded_config
+local function resolved_config()
+  loaded_config = loaded_config or Util.require_config(CONFIG_MODULE, nil)
+  return loaded_config
+end
 local RuntimeSettings = Util.require_config("developer.config.runtime_settings")
 local SavePaths = require "mvtk.core.save_paths"
 local Migrations = require "mvtk.core.save_migrations"
 local ViewPolicy = require "mvtk.render.view_policy"
+local FrameRateLimit = require "mvtk.core.frame_rate_limit"
+local DisplayConfig = require "developer.config.display_settings"
 local Pause = require "mvtk.core.pause"
 local Accessibility = require "mvtk.ui.accessibility"
 local AccessibilityConfig = require "developer.config.accessibility"
@@ -35,6 +42,23 @@ local focus_muted = false
 local preference_defaults = {}
 local accessibility_revision, accessibility_cache
 local accessibility_generation = 0
+-- Track only caps applied by this module. Screen at boot leaves engine and
+-- command-line settings alone.
+local applied_frame_rate_limit = FrameRateLimit.SCREEN
+
+local function frame_rate_config()
+  local config = RuntimeSettings and RuntimeSettings.section
+    and RuntimeSettings.section("display", DisplayConfig) or DisplayConfig
+  return type(config.frame_rate) == "table" and config.frame_rate or nil
+end
+
+local function apply_frame_rate_limit()
+  local value = M.get_frame_rate_limit()
+  if value ~= applied_frame_rate_limit and sys and sys.set_update_frequency then
+    sys.set_update_frequency(value)
+    applied_frame_rate_limit = value
+  end
+end
 
 -- section() copies creator overrides, so only refresh when the authored revision changes.
 local function accessibility_config()
@@ -128,6 +152,7 @@ function M.load()
     end
   end
 
+  apply_frame_rate_limit()
   _s.graphics.brightness = M.get_brightness()
   _s.graphics.view_fill = M.get_view_fill()
   ViewPolicy.set_view_fill(_s.graphics.view_fill)
@@ -332,8 +357,10 @@ function M.apply_graphics()
       end
 
       -- Target 1080p to avoid ultrawide stretching; clamp down if screen is smaller
-      local target_w = (Config.window and Config.window.target_width) or 1920
-      local target_h = (Config.window and Config.window.target_height) or 1080
+      local Config = resolved_config()
+      local window_config = Config and Config.window
+      local target_w = (window_config and window_config.target_width) or 1920
+      local target_h = (window_config and window_config.target_height) or 1080
       local scale = math.min(screen_width / target_w, screen_height / target_h, 1.0)
       local win_width = math.floor(target_w * scale + 0.5)
       local win_height = math.floor(target_h * scale + 0.5)
@@ -458,6 +485,37 @@ function M.set_view_fill(value)
   M.set("graphics.view_fill", (value == "expand" or value == "letterbox") and value or "auto")
   -- A view-only choice must not reapply the native window mode/target size.
   ViewPolicy.set_view_fill(M.get_view_fill())
+  M.save()
+end
+
+function M.get_frame_rate_limit()
+  return FrameRateLimit.resolve(frame_rate_config() or {}, M.get("graphics.frame_rate_limit"))
+end
+
+function M.show_frame_rate_limit()
+  local config = frame_rate_config()
+  return config ~= nil and config.player_choice ~= false
+end
+
+function M.get_frame_rate_choices()
+  local ok, defos = SafeRequire.quiet("defos", "mvtk.core.settings.get_frame_rate_choices")
+  local refresh_rate
+  if ok and defos and defos.get_displays and defos.get_current_display_id then
+    local available, rate = pcall(function()
+      local displays = defos.get_displays()
+      local display = displays and displays[defos.get_current_display_id()]
+      return display and display.mode and display.mode.refresh_rate
+    end)
+    if available and type(rate) == "number" and rate > 0 and rate < math.huge then
+      refresh_rate = rate
+    end
+  end
+  return FrameRateLimit.choices(frame_rate_config() or {}, refresh_rate)
+end
+
+function M.set_frame_rate_limit(value)
+  M.set("graphics.frame_rate_limit", FrameRateLimit.resolve(frame_rate_config() or {}, value))
+  apply_frame_rate_limit()
   M.save()
 end
 
@@ -626,6 +684,7 @@ function M.reset_to_defaults(category)
   else
     _s = Util.deep_merge({}, M.get_defaults())
   end
+  if not category or category == "graphics" then apply_frame_rate_limit() end
   M.apply_all()
   M.save()
 end

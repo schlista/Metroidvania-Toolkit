@@ -423,6 +423,15 @@ function update(self, dt)
     if self.active then
         if not Pause.get() then Pause.set(true) end
         if not Input.get_blocked() then Input.set_blocked(true) end
+        -- A controller hold ends when its controller departs or the input controller rests the
+        -- trigger: no skip from a pad that is gone (plan row GC-21, third round).
+        for key, held in pairs(self.skip_held) do
+            if type(held) == "table" then
+                local present = not Input.gamepad_present or Input.gamepad_present(held.index)
+                local down = Input.trigger_down and Input.trigger_down(held.index, held.id)
+                if not present or down == false then self.skip_held[key] = nil end
+            end
+        end
         if self.can_skip and next(self.skip_held) then
             self.skip_time = self.skip_time + dt
             if self.skip_time >= (tonumber(settings().skip_hold_seconds) or 0.8) then skip(self) end
@@ -434,9 +443,21 @@ function update(self, dt)
 end
 
 function on_input(self, action_id, action)
-    if not self.active or not self.can_skip or not action or not InputBindings.is(settings().skip_action, action_id) then return end
-    if action.released then self.skip_held[action_id] = nil
-    elseif action.pressed or action.repeated or (tonumber(action.value) or 0) > 0 then self.skip_held[action_id] = true end
+    if not action then return end
+    -- Like every reader: report the sample (a trigger then reads at the toolkit's press and
+    -- release points, not the engine's 0.9) and take only the active controller (plan row
+    -- GC-21, second round). A trigger's hold is its held state, not any value above 0.
+    if Input.note_device then Input.note_device(action_id, action) end
+    if not self.active or not self.can_skip or not InputBindings.is(settings().skip_action, action_id) then return end
+    if action.gamepad ~= nil and Input.accepts_gamepad and not Input.accepts_gamepad(action) then return end
+    local key = tostring(action.gamepad == nil and "keyboard" or action.gamepad) .. ":" .. tostring(action_id)
+    local trigger_down = Input.trigger_held and Input.trigger_held(action_id, action)
+    if action.released or trigger_down == false then
+        self.skip_held[key] = nil
+    elseif action.pressed and not self.skip_held[key] then
+        -- Only a press in this scene starts a hold. Remember the source so its departure ends it.
+        self.skip_held[key] = action.gamepad ~= nil and { index = tonumber(action.gamepad), id = action_id } or true
+    end
     if not next(self.skip_held) then self.skip_time = 0 end
     -- Always forward device and controller lifecycle input to the shared controller.
 end

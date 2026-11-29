@@ -2,7 +2,16 @@
 local Checkpoint = require "mvtk.core.checkpoint"
 local SaveManager = require "mvtk.game.save_system.save_manager"
 local CFG = require "developer.config.resolved_config"
-local ok_cm, CollectibleManager = pcall(require, "mvtk.collectibles.collectible_manager")
+local COLLECTIBLES_MODULE = "mvtk.collectibles.collectible_manager"
+local CollectibleManager
+
+local function reset_collectibles()
+  if not CollectibleManager then
+    local ok, manager = pcall(require, COLLECTIBLES_MODULE)
+    if ok and type(manager) == "table" and manager.reset then CollectibleManager = manager end
+  end
+  if CollectibleManager then CollectibleManager.reset() end
+end
 
 local v3 = vmath.vector3
 
@@ -89,6 +98,8 @@ function on_message(self, message_id, message, sender)
 end
 
 function on_input(self, action_id, action)
+  -- Every reader reports every controller sample, the zero included (plan row GC-21, second round).
+  require("mvtk.rooms.input_controller").note_device(action_id, action)
   local menu_pressed = require("mvtk.ui.menu_nav").pressed(self, action_id, action)
   if not self.enabled or not menu_pressed then return end
   if action_id == hash("key_down") or action_id == hash("key_s")
@@ -117,7 +128,7 @@ function on_input(self, action_id, action)
         Checkpoint.reset_to_defaults(s.slot)
         -- Collectible manager tracks collected items outside the provider system;
         -- reset it separately so picked-up relics/items don't carry over.
-        if ok_cm and CollectibleManager then CollectibleManager.reset() end
+        reset_collectibles()
       end
     end
     rebuild(self)
@@ -135,7 +146,7 @@ function on_input(self, action_id, action)
       end
     else
       -- Create new save with provider defaults so no runtime state leaks across sessions
-      if ok_cm and CollectibleManager then CollectibleManager.reset() end
+      reset_collectibles()
       local ok, created = pcall(SaveManager.create_new_save, s.slot)
       if not ok or not created then
         print("[SAVE_SLOTS] Warning: Failed to save new slot " .. tostring(s.slot))

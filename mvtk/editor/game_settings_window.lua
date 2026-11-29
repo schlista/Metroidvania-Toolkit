@@ -31,8 +31,6 @@ local function specification(key)
     for _, spec in ipairs(ending_requirements) do if spec.key == key then return spec end end
     return assert(Model.fields[key] or Model.identity_fields[key], "Unknown setting: " .. key)
 end
-function M.label(key) return assert(specification(key).title, "Missing field title: " .. key) end
-
 local function root_path(deps)
     return tostring(deps.root or "."):gsub("\\", "/"):gsub("/$", "")
 end
@@ -82,6 +80,11 @@ end
 local function pretty(value)
     local text = (tostring(value):gsub("_", " "))
     return (text:gsub("^%l", string.upper))
+end
+
+function M.label(key)
+    local spec = specification(key)
+    return assert(spec.title or (spec.label and pretty(spec.label)), "Missing field title: " .. key)
 end
 
 -- LuaJ ignores %.Nf precision, so range labels use integer rounding.
@@ -346,6 +349,7 @@ local ending_issue_fields = {
     invalid_ending_return = "ending_return_room", ending_disabled = "ending_enabled",
     invalid_ending_config = "ending_others", unknown_ending_requirement_boss = "required_bosses",
     ending_completion_tracking_disabled = "minimum_completion", invalid_ending_reward = "ending_reward",
+    grant_color_off = "ending_reward",
 }
 local function binding_issues(ui, session, values, config, issues)
     local Rules = require "mvtk.core.input_binding_rules"
@@ -397,6 +401,13 @@ function M.field_issues(ui, session, values, context, document)
     end)
     for key, message in pairs(Model.attack_issues(values)) do
         issues[key] = {severity=ui.ISSUE_SEVERITY.ERROR, message=message}
+    end
+    if values.world_colors_enabled and not issues.world_colors_base_saturation then
+        local channels = Model.get(session.baseline, "world_colors.channels")
+        local message = Model.color_base_issue(values.world_colors_base_saturation, channels)
+        if message then
+            issues.world_colors_base_saturation = {severity=ui.ISSUE_SEVERITY.ERROR, message=message}
+        end
     end
     local identity = session.identity
     if identity then
@@ -518,16 +529,26 @@ local function row(ui, key, values, defaults, set, issues, result, session, docu
     }
 end
 
-local function section_view(ui, section, values, defaults, set, note, issues, result, session, document)
+local function visible_in_config(spec, session, document)
+    local path = spec.visible_when_config
+    if not path then return true end
+    local value = Model.get(document and document.published and document.overrides, path)
+    if value == nil then value = Model.get(session.baseline, path) end
+    return value == true
+end
+
+local function section_view(ui, section, values, defaults, set, note, issues, result, session, document, disclosure)
+    local heading = disclosure or ui.heading({ text = section.title, style = ui.HEADING_STYLE.H4 })
     local rows = {}
     for _, key in ipairs(section.fields) do
         local spec = specification(key)
-        if not spec.hide_when_inapplicable or dependency(spec, values) then
+        if visible_in_config(spec, session, document)
+            and (not spec.hide_when_inapplicable or dependency(spec, values)) then
             rows[#rows + 1] = row(ui, key, values, defaults, set, issues, result, session, document)
         end
     end
     return ui.vertical({ spacing = ui.SPACING.SMALL, children = {
-        ui.heading({ text = section.title, style = ui.HEADING_STYLE.H4 }),
+        heading,
         note and ui.paragraph({ text = note, color = ui.COLOR.HINT }) or false,
         ui.grid({ columns = { {}, { grow = true }, {} }, children = rows }),
     } })
@@ -537,6 +558,10 @@ function M.summary(changed, edits)
     return (changed == 1 and "1 setting differs" or (tostring(changed) .. " settings differ"))
         .. " from the toolkit defaults (names in blue). "
         .. (edits == 1 and "1 unsaved change." or (tostring(edits) .. " unsaved changes."))
+end
+
+local function colors_expanded(session, values)
+    return starting_values(session, values).world_colors_enabled == true
 end
 
 function M.component(ui)
@@ -551,6 +576,7 @@ function M.component(ui)
         local art_notice, set_art_notice = ui.use_state(false)
         local attack_id, set_attack_id = ui.use_state(Model.attack_sections[1].id)
         local attack_edits, set_attack_edits = ui.use_state(props.attack_edits or false)
+        local expanded, set_expanded = ui.use_state(colors_expanded, props.session, props.values)
         local function draft_copy()
             local draft = Wizard.new(props.session.baseline, props.session.original, nil, props.session.load_config)
             draft.draft = Model.copy(document)
@@ -674,7 +700,15 @@ function M.component(ui)
                 local note = tab.title == "Abilities" and section_index == 1
                     and "Checked: unlocked when a new game starts. Unchecked: the player finds it as a pickup." or nil
                 if tab.title ~= "Attacks" or section.id == attack_id then
-                    sections[#sections + 1] = section_view(ui, section, values, defaults, set, note, issues, result, props.session, document)
+                    local heading = section.collapsible and ui.button({text = section.title,
+                        icon = expanded and ui.ICON.MINUS or ui.ICON.PLUS,
+                        on_pressed = function() set_expanded(not expanded) end})
+                    if section.collapsible and not expanded then
+                        sections[#sections + 1] = heading
+                    else
+                        sections[#sections + 1] = section_view(ui, section, values, defaults, set, note, issues, result,
+                            props.session, document, heading)
+                    end
                 end
             end
             if tab.title == "Player art" then

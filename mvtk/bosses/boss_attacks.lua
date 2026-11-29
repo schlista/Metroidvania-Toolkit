@@ -50,6 +50,7 @@ local Leap          = require "mvtk.bosses.boss_attacks.leap"
 local Dive          = require "mvtk.bosses.boss_attacks.dive"
 local Reposition    = require "mvtk.bosses.boss_attacks.reposition"
 local Telegraph     = require "mvtk.bosses.boss_telegraph"
+local Clips         = require "mvtk.bosses.boss_clips"
 
 local M = {}
 
@@ -128,20 +129,42 @@ local function execute_pattern(boss, pattern, opts)
     instance._defer = opts.defer_timers == true
 
     local function launch(active)
-        if opts.play_animation ~= false then
+        local clip_started = pattern._clip_started
+        pattern._clip_started = nil
+        if opts.play_animation ~= false and not clip_started then
             C.play_pattern_animation(boss, pattern)
         end
         fn(boss, pattern, active)
     end
 
     local warning_time = opts.warn and pattern.telegraph_time or 0
+    local name, windup = Clips.windup(boss, pattern)
+    local plan = Clips.plan(warning_time, windup)
+    if not pattern._cues_scheduled and opts.play_animation ~= false then
+        -- Use the child timer's logical origin without making its sound keep
+        -- the combat instance busy or change when the next attack is picked.
+        require("mvtk.bosses.boss_cues").attack(boss, pattern, name, plan, instance:time())
+    end
+    pattern._cues_scheduled = nil
     if warning_time > 0 then
+        instance._warning_active = true
         local warning = Telegraph.begin(boss, pattern, warning_time, true)
         local launched = false
         instance.interruptible = true
         instance:on_cancel(function() Telegraph.cancel(warning) end)
+        if opts.play_animation ~= false and boss.play_animation then
+            if name and windup > 0 then
+                local function play_clip()
+                    boss:play_animation(name, false, true, plan.rate)
+                    pattern._clip_started = true
+                end
+                if plan.hold == 0 then play_clip()
+                else instance:after(plan.hold, play_clip) end
+            end
+        end
         instance:after(warning_time, function(active)
             launched = true
+            active._warning_active = nil
             active:on_cancel(nil)
             Telegraph.with_child_warning(warning, launch, active)
         end)

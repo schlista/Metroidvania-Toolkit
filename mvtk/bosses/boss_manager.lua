@@ -96,6 +96,21 @@ local BossDefaults = Util.require_config("developer.config.boss_defaults", {
 })
 local Flags = require "mvtk.core.flags"
 
+function M._world_scale_factor()
+    return AttackScale.world_factor(TileSettings)
+end
+
+function M._scale_preset(preset, placement)
+    local scale_config = placement and placement.attack_pixel_scale ~= nil and placement or preset
+    local world = M._world_scale_factor()
+    local factor = world and AttackScale.factor(scale_config, world) or 1
+    return {
+        config = AttackScale.for_config(preset, factor, BossDefaults),
+        factor = factor,
+        legacy_attack_factor = not world and AttackScale.legacy_attack_factor(scale_config, TileSettings) or nil,
+    }
+end
+
 do
     local named, behaviors
 
@@ -106,7 +121,8 @@ do
         local function report_coverage(moveset, label, named_moveset)
             if not Scheduler.coverage_scope(profile, phase.leash_radius) then return end
             local rect, kind = require("mvtk.bosses.boss_confinement").resolve_rect(config)
-            local width = kind == "arena" and rect.max_x - rect.min_x or nil
+            local width = kind == "arena" and rect.max_x - rect.min_x
+                or require("mvtk.bosses.attack_schedule_defaults").coverage_distance * (boss.world_scale_factor or 1)
             local usable = named_moveset and function(entry)
                 return M.resolve_attack_pattern(entry.attack, boss, phase, entry) ~= nil
             end
@@ -126,8 +142,10 @@ do
             end
             local found = named[name]
             if found and found.moveset then
-                report_coverage(found.moveset, name, true)
-                return found.moveset, name
+                local moveset = AttackScale.for_moveset(found.moveset, boss.world_scale_factor or 1)
+                if moveset ~= found.moveset then Scheduler.validate(name, moveset, attack_patterns) end
+                report_coverage(moveset, name, true)
+                return moveset, name
             end
 
             boss._moveset_warnings = boss._moveset_warnings or {}
@@ -176,7 +194,7 @@ function M.get_attack_schedule(boss, phase)
     local moveset, name = M.get_phase_moveset(boss.boss_data, phase)
     local attack_range = tonumber(phase.attack_range or boss.config.attack_range or BossDefaults.attack_range)
         or fallback.attack_range
-    local margin = tonumber(BossDefaults.approach_margin) or fallback.approach_margin
+    local margin = tonumber(boss.config.approach_margin or BossDefaults.approach_margin) or fallback.approach_margin
     state = {moveset = moveset, moveset_name = name,
         approach_distance = Scheduler.approach_distance(moveset, attack_range, margin)}
     boss._attack_schedule = state
@@ -269,7 +287,7 @@ end
 local function resolve_boss_preset(preset_id)
     local preset = trim_string(preset_id)
     if preset and type(boss_types[preset]) == "table" then
-        return preset, copy_table(boss_types[preset])
+        return preset, boss_types[preset]
     end
 
     if preset then
@@ -278,7 +296,7 @@ local function resolve_boss_preset(preset_id)
 
     local default_preset = type(boss_types.default_boss) == "table" and boss_types.default_boss or nil
     if default_preset then
-        return nil, copy_table(default_preset)
+        return nil, default_preset
     end
 
     return nil, {
@@ -368,7 +386,7 @@ function M.inherit_placed_phase_fields(phase, source)
         for _, field in ipairs({
             "behavior", "speed_multiplier", "damage_multiplier", "stagger_immune",
             "telegraph_scale", "cooldown_scale", "movement_profile", "facing_lock",
-            "hover_height", "jump_height", "jump_speed", "leash_radius", "attack_range",
+            "hover_height", "jump_height", "jump_speed", "leash_radius", "attack_range", "chase_speed",
             "teleport_interval", "teleport_anchors",
         }) do
             if phase[field] == nil then
@@ -417,14 +435,15 @@ end
 function M.spawn_boss(boss_type, position, custom_config)
     local had_live_bosses = has_undefeated_bosses()
 
-    local preset_id, type_def = resolve_boss_preset(boss_type)
+    local preset_id, preset = resolve_boss_preset(boss_type)
 
     -- Generate unique ID
     boss_id_counter = boss_id_counter + 1
     local boss_id = "boss_" .. boss_id_counter
 
     -- Merge configs
-    local final_config = copy_table(type_def)
+    preset = M._scale_preset(preset, custom_config)
+    local final_config = copy_table(preset.config)
     if custom_config then
         for k, v in pairs(custom_config) do
             if (k == "audio" or k == "on_defeat" or k == "size")
@@ -438,14 +457,14 @@ function M.spawn_boss(boss_type, position, custom_config)
                     merged[kk] = vv
                 end
                 final_config[k] = merged
-            else
-                final_config[k] = v
+            elseif not ((k == "boss_visual_type" or k == "intro_animation") and v == "inherit") then
+                final_config[k] = k == "phases" and copy_table(v) or v
             end
         end
     end
 
     -- Only a boss type the placement names; the baseline used for a boss with no type gives nothing away.
-    M.inherit_phase_attacks(final_config, preset_id and type_def or nil)
+    M.inherit_phase_attacks(final_config, preset_id and preset.config or nil)
     final_config.name = resolve_boss_display_name(final_config, preset_id, boss_id)
     final_config.boss_name = final_config.name
     final_config.boss_preset = trim_string(final_config.boss_preset) or preset_id
@@ -466,13 +485,15 @@ function M.spawn_boss(boss_type, position, custom_config)
         preset_id = preset_id,
         position = position,
         config = final_config,
+        world_scale_factor = preset.factor,
+        legacy_attack_factor = preset.legacy_attack_factor,
 
         -- Stats
         max_health = max_health,
         health = max_health,
         defense = final_config.defense or 0,
         damage_resistance = final_config.damage_resistance or 1.0,
-        stagger = BossStagger.configure(BossDefaults.stagger, type_def.stagger, custom_config, health_factor),
+        stagger = BossStagger.configure(BossDefaults.stagger, preset.config.stagger, custom_config, health_factor),
 
         -- State
         invulnerable = false,
@@ -489,12 +510,18 @@ function M.spawn_boss(boss_type, position, custom_config)
         attack_cooldowns = {},
     }
 
-    require("mvtk.combat.actor_elements").configure(boss, type_def, custom_config)
+    require("mvtk.combat.actor_elements").configure(boss, preset.config, custom_config)
 
     -- Optional tag for external references (Tiled, spawners, triggers)
     boss.tag = final_config.boss_tag or final_config.spawn_id or final_config.boss_id or final_config.tiled_id
     boss.spawn_id = final_config.spawn_id or boss.tag
     boss.boss_type = boss.type
+
+    -- Arm the gate before the actor initializes, including for arena pieces
+    -- and peers whose scripts update before this actor does.
+    boss.intro_active = require("mvtk.bosses.boss_intro").select(boss) ~= nil
+    boss.intro_blocks = M.intro_blocks
+    boss.opening_pending = custom_config and custom_config.intro_cutscene ~= nil
 
     -- Store boss
     active_bosses[boss_id] = boss
@@ -554,7 +581,7 @@ function M.spawn_boss(boss_type, position, custom_config)
             -- Activate the arena so transition_to_phase / apply_phase
             -- actually run (they early-return when active_arena is nil).
             if BossArena.activate_arena then
-                pcall(BossArena.activate_arena, arena_id)
+                pcall(BossArena.activate_arena, arena_id, M.arena_intro_active)
             end
             if BossArena.apply_phase then
                 pcall(BossArena.apply_phase, 1)
@@ -577,7 +604,7 @@ end
 
 local function add_stagger(boss, amount)
     local state = boss.state_machine and boss.state_machine.current_state
-    if boss.defeated or boss.stagger_immune or boss.staggered
+    if boss.defeated or boss.stagger_immune or boss.staggered or require("mvtk.bosses.boss_intro").blocks(boss)
         or state == "transitioning" or state == "defeated" then return end
     if BossStagger.add(boss.stagger, amount) and boss.go_url then
         msg.post(boss.go_url, "mvtk_boss_stagger", {duration = boss.stagger.stun_time})
@@ -588,7 +615,7 @@ end
 -- The boss script ticks this after its pause gate.
 function M.tick_fight(boss_id, dt)
     local boss = active_bosses[boss_id]
-    if not boss or boss.defeated then return end
+    if not boss or boss.defeated or require("mvtk.bosses.boss_intro").blocks(boss) then return end
     boss.fight_time = boss.fight_time + math.max(0, dt)
 end
 
@@ -616,7 +643,7 @@ function M.damage_boss(boss_id, damage, source)
     if require("mvtk.core.pause").get() then return false end
     local boss = active_bosses[boss_id]
 
-    if not boss or boss.defeated then
+    if not boss or boss.defeated or require("mvtk.bosses.boss_intro").blocks(boss) then
         return false
     end
 
@@ -658,7 +685,8 @@ function M.damage_boss(boss_id, damage, source)
     -- A placed weak point displays the final number at its own position.
     local numbers = not (type(source) == "table" and source.weak_point_numbers == true)
     if immune then
-        require("mvtk.combat.actor_elements").feedback(0, boss.position, dtype, "immune", boss.anim_url, numbers, boss.go_url)
+        require("mvtk.combat.actor_elements").feedback(0, boss.position, dtype, "immune", boss.anim_url, numbers,
+            boss.hurtbox_id or boss.go_url)
         return false, 0, "immune"
     end
     final_damage = scaled
@@ -738,7 +766,7 @@ function M.damage_boss(boss_id, damage, source)
     end -- DoT uses the status ticker flash and no per-hit hurt feedback.
 
     require("mvtk.combat.actor_elements").feedback(final_damage, boss.position, dtype, verdict,
-        not dot and boss.anim_url or nil, numbers, boss.go_url, source, boss.config.boss_hit_feedback)
+        not dot and boss.anim_url or nil, numbers, boss.hurtbox_id or boss.go_url, source, boss.config.boss_hit_feedback)
 
     if not dot and boss.health > 0 then
         local weak_mult = type(source) == "table" and source.weak_point and (boss.stagger.weak_point_mult or 1) or 1
@@ -770,6 +798,7 @@ function M.kill_boss(boss_id, source)
 
     if boss.go_url then require("mvtk.combat.status_effects").clear(boss.go_url) end
     boss.defeated = true
+    if boss.hurtbox_id then require("mvtk.bosses.boss_hurtbox").disable(boss) end
     retire_phase_controller(boss)
     boss.health = 0
     boss.defeat_source = source
@@ -1142,6 +1171,22 @@ function M.arena_live_phase(arena_id)
     return require("mvtk.bosses.boss_group").highest_live_phase(active_bosses, arena_id, M.get_boss_phase)
 end
 
+function M.arena_intro_active(arena_id, opening_only)
+    if not arena_id or arena_id == "" then return false end
+    for _, boss in pairs(active_bosses) do
+        local config = boss.config
+        if not boss.defeated and (config.arena == arena_id or config.arena_id == arena_id)
+            and (boss.opening_pending or not opening_only and boss.intro_active) then return true end
+    end
+    return false
+end
+
+function M.intro_blocks(boss, opening_only)
+    local config = boss.config
+    local arena_id = config.arena_id
+    return M.arena_intro_active(arena_id and arena_id ~= "" and arena_id or config.arena, opening_only)
+end
+
 function M.should_advance_arena(boss_id, current, next_phase)
     local advance, grouped = require("mvtk.bosses.boss_group").should_advance(active_bosses, boss_id, current, next_phase)
     if advance and grouped then active_bosses[boss_id].group_arena_phase = next_phase end
@@ -1260,8 +1305,16 @@ function M.resolve_attack_pattern(pattern_name, boss_or_id, phase, entry)
 
     local boss = resolve_boss_reference(boss_or_id)
     phase = resolve_phase_reference(boss, phase) or {}
-    local pattern = AttackScale.for_boss(base_pattern, boss and boss.config, phase,
-        user_pattern_names[pattern_name], TileSettings.width)
+    local config = boss and boss.config
+    local legacy = boss and boss.legacy_attack_factor
+    local factor = boss and boss.world_scale_factor
+    if not factor then
+        local world = M._world_scale_factor()
+        factor = AttackScale.factor(config, world)
+        if not world then legacy = AttackScale.legacy_attack_factor(config, TileSettings) end
+    end
+    local pattern = AttackScale.for_boss(base_pattern, config, phase,
+        user_pattern_names[pattern_name], legacy or factor, BossDefaults, legacy ~= nil)
     if entry then
         if entry._legacy_combo_step then
             -- Inline combo overrides have always replaced whole top-level
@@ -1273,6 +1326,7 @@ function M.resolve_attack_pattern(pattern_name, boss_or_id, phase, entry)
             end
             pattern._combo_step_applied = true
         else
+            if entry.overrides and entry.overrides.cues ~= nil then pattern.cues = nil end
             Util.deep_merge(pattern, entry.overrides)
             if entry.cooldown ~= nil then pattern.cooldown = entry.cooldown end
         end

@@ -1,8 +1,4 @@
 script: "/developer/ui/underwater_overlay.gui_script"
-fonts {
-  name: "default"
-  font: "/developer/assets/fonts/ui_text.font"
-}
 nodes {
   size {
     x: 1920.0
@@ -18,23 +14,5 @@ nodes {
   adjust_mode: ADJUST_MODE_FIT
   pivot: PIVOT_SW
   alpha: 0.0
-}
-nodes {
-  position {
-    x: 20.0
-    y: 40.0
-  }
-  size {
-    x: 300.0
-    y: 32.0
-  }
-  type: TYPE_TEXT
-  text: "Oxygen: 100%"
-  font: "default"
-  id: "oxygen"
-  pivot: PIVOT_SW
-  alpha: 0.0
-
-  font_size: 14
 }
 material: "/builtins/materials/gui.material"

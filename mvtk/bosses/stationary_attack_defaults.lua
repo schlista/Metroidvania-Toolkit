@@ -27,7 +27,9 @@ function M.options(pattern, defaults)
     local kind = pattern.type
     local result = {}
     for key, value in pairs(M[kind]) do result[key] = value end
-    local configured = defaults and defaults["default_" .. kind]
+    local key = "default_" .. kind
+    local scaled = pattern._attack_pixel_defaults
+    local configured = (scaled and scaled[key]) or (defaults and defaults[key])
     for key, value in pairs(configured or {}) do result[key] = value end
     for key, value in pairs(pattern[kind] or {}) do result[key] = value end
     return result

@@ -9,11 +9,13 @@ M.ROWS = {
     {name="boss_movesets", kind="derived", module="developer.config.boss_movesets", sentinels={"none"}, owner="B1-06"},
     {name="boss_music_tracks", kind="external", owner="Sync Music"},
     {name="boss_teleport_anchors", kind="fixed", values={"near_player","far_from_player","behind_player","left","centre","right","top_left","top_centre","top_right"}, ordered=true, flags=true, owner="B1-09"},
+    {name="boss_visual_types", kind="fixed", values={"sprite","spine"}, sentinels={"inherit"}, ordered=true, owner="Boss visuals"},
     {name="bosses", kind="derived", module="developer.config.boss_types", owner="C4-U1"},
     {name="breakable_sides", kind="fixed", values={"left","right","above","below"}, sentinels={"any"}, owner="G9-TRV02"},
     {name="carry_kind_filters", kind="derived", module="developer.config.carry_settings", field="kinds", sentinels={"any"}, owner="TRV-16b"},
     {name="carry_kinds", kind="derived", module="developer.config.carry_settings", field="kinds", owner="TRV-16a"},
     {name="collectibles", kind="derived", module="developer.config.collectible_types", sentinels={"none"}, group="category", owner="C4-U1"},
+    {name="color_channels", kind="derived", module="developer.config.world_colors", field="channels", allow_empty=true, owner="Colour restoration"},
     {name="countdown_zone_roles", kind="fixed", values={"start","finish","cancel"}, ordered=true, owner="WM09b"},
     {name="countdowns", kind="derived", module="developer.config.countdowns", field="countdowns", sentinels={"none"}, owner="WM09b"},
     {name="damage_type_flags", kind="derived", module="developer.config.damage_types", field="types", flags=true, owner="G3-F04"},
@@ -48,7 +50,7 @@ M.ROWS = {
     {name="music_tracks", kind="external", owner="Sync Music"},
     {name="npcs", kind="derived", module="developer.config.npc_types", owner="C4-U1"},
     {name="optional_abilities", kind="derived", module="developer.config.abilities", field="abilities", sentinels={"none"}, owner="C4-U1"},
-    {name="optional_boss_animation_keys", kind="enum", enum="boss_animation_keys", sentinels={"none"}, unknown="warning", owner="G2-F07"},
+    {name="optional_boss_animation_keys", kind="enum", enum="boss_animation_keys", sentinels={"inherit","none"}, unknown="warning", owner="G2-F07"},
     {name="particle_effects", kind="derived", module="developer.config.particle_effects", field="effects", sources={{module="developer.config.fx_types",field="effects"}}, sentinels={"none"}, unknown="warning", owner="C4-U1"},
     {name="presence_timings", kind="fixed", values={"enter","live"}, ordered=true, owner="G8-09"},
     {name="projectile_deflect_modes", kind="fixed", values={"none","destroy","reflect"}, sentinels={"inherit"}, ordered=true, owner="CMB-07a"},
@@ -79,7 +81,9 @@ function M.check_values(row,values,opts)
     local source=row.module or row.name
     local sentinels=set(row.sentinels)
     if row.flags and next(sentinels) then return nil,source..": flags cannot have sentinels" end
-    if #values==0 and not next(sentinels) and not (opts and opts.allow_empty) then return nil,source..": empty dropdown; add an entry" end
+    if #values==0 and not next(sentinels) and not row.allow_empty and not (opts and opts.allow_empty) then
+        return nil,source..": empty dropdown; add an entry"
+    end
     for _,key in ipairs(values) do
         if sentinels[key] then return nil,source..": key "..tostring(key).." collides with a sentinel; rename it" end
         if type(key)~="string" or key=="" or key:find("[^A-Za-z0-9_.-]") then
@@ -110,8 +114,8 @@ function M.derive(row,load,base_text,base_entries,opts)
                 return nil,source.module..": "..tostring(err).."; fix this config"
             end
             if source.field then
-                -- Membership checks accept an empty config as an empty set;
-                -- sync still refuses an empty dropdown before writing carriers.
+                -- Membership checks may also treat a missing field as empty.
+                -- Sync needs the field and checks whether the row allows it empty.
                 config=config[source.field] or (opts and opts.allow_empty and {})
             end
             if type(config)~="table" then return nil,source.module..": missing table "..tostring(source.field) end

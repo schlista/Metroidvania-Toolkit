@@ -146,6 +146,9 @@ go.property("pattern1", "idle")
 go.property("pattern2", "none")
 go.property("xp_value", -1) -- Negative inherits the archetype or project XP.
 go.property("enemy_type", "")
+-- Baked only for live-appearance placements. The companion owns later changes.
+go.property("appear_when", "")
+go.property("remove_when", "")
 -- Linked art override: unitless synced skin-id text; empty uses the preset skin.
 go.property("skin", "")
 go.property("archetype", "")
@@ -220,7 +223,7 @@ go.property("patrol_distance", 0)
 go.property("hover_height", 0)
 go.property("shoot_cooldown", 0)
 go.property("projectile_speed", 0)
-go.property("projectile_damage", 0)
+go.property("projectile_damage", -1)
 go.property("projectile_deflect", "")
 go.property("attack_parryable", false) -- Opt into parryable swipes; false inherits the preset.
 go.property("reflect_damage_mult", -1)
@@ -293,6 +296,7 @@ local function resolve_enemy_type(enemy_type, archetype)
     return EnemyTypeOverlay.resolve_with_archetype(key, archetype, EnemyTypes, EnemySkins, {
       cache = EnemyTypeOverlayCache,
       default_archetype = EnemyDefaults.default_archetype,
+      scale = EnemyDefaults.world_scale_factor,
       logger = function(message)
         print("[ENEMY] " .. tostring(message))
       end,
@@ -545,7 +549,12 @@ local function update_locomotion_animation(self, vx, vy)
 end
 
 -- Rebuild from the authored/creation scale; override messages must not compound it.
-local function apply_body_scale(self)
+-- The room baker stands a placed Enemy's feet on its floor at the placed Size
+-- (hooks/editor_generators.lua lifts it by feet x (Size - 1)). With keep_feet (once
+-- the skin is resolved) the type, Elite and Champion factors change the body about
+-- those same feet, so a bigger body does not start with its feet inside the floor,
+-- where ground motion finds no floor to stand on.
+local function apply_body_scale(self, keep_feet)
   local b = self._base_scale
   local cfg = self.enemy_type_config or {}
   local k = tonumber(cfg.scale) or 1
@@ -555,6 +564,14 @@ local function apply_body_scale(self)
   self._body_scale = b.x * k
   self._patrol_shape_scale = k
   go.set_scale(vmath.vector3(b.x * k, b.y * k, b.z))
+  local footing = self._footing_scale or b.x
+  if keep_feet and self.pos and self._body_scale ~= footing then
+    local lift = EnemyGroundPhysics.skin_feet(self) * (self._body_scale - footing)
+    self.pos.y = self.pos.y + lift
+    if self.start_pos then self.start_pos.y = self.start_pos.y + lift end
+    go.set_position(self.pos)
+    self._footing_scale = self._body_scale
+  end
   self._ledge = LedgeGuard.settings(cfg, EnemyDefaults, TileSettings, self._body_scale)
 end
 
@@ -914,12 +931,13 @@ end
 
 local function build_patrol_route_pattern()
   local Terrain = require "mvtk.enemies.patrol_terrain"
+  local EnemySpeed = require "mvtk.enemies.enemy_speed"
   local arrival_distance = 2
   local function toward(self, target, dt, move)
     local dx, dy = target.x - self.pos.x, target.y - self.pos.y
     local len = math.sqrt(dx * dx + dy * dy)
     if len == 0 then return 0, 0, dx end
-    local speed = (self.speed or 80) * (self._speed_mult or 1.0) * (self._elite_speed_mult or 1.0)
+    local speed = EnemySpeed.final(self, "speed", self.speed or 80)
     -- Preserve steps that already land inside the authored route's arrival
     -- radius. A step that would miss beyond it ends on the waypoint instead.
     local actual_dt = dt * (move or 1)
@@ -1013,18 +1031,21 @@ end
 local function compose_health(self, health_mult)
   self.max_health = self._base_max_health * health_mult * Multipliers.get("enemy_health")
   self.health = self.max_health
+  if self.spawn_id then self:_publish_health() end
 end
 
 local function apply_overrides(self, overrides)
   overrides = overrides or {}
-  local champion_health, champion_damage, champion_scale = EnemyOverrides.champion_scaling(overrides,
+  -- Compose the damage that attacks can inherit before disabling body hits.
+  -- An untyped update with no contact setting keeps the existing body override.
+  local typed = overrides.enemy_type or overrides.archetype
+  local disable_contact = overrides.contact_damage == 0 or
+    (overrides.contact_damage == nil and not typed and self._attack_contact_damage ~= nil)
+  self.contact_damage = self._attack_contact_damage or self.contact_damage
+  local rank = {champion = overrides.champion or self._champion ~= nil}
+  local champion_health, champion_damage, champion_scale = EnemyOverrides.champion_scaling(rank,
     RuntimeSettings.section("enemy_defaults", require "developer.config.enemy_defaults"))
-  -- Untyped override messages keep their existing base damage; remove our last
-  -- factor before composing it again. Typed messages rebuild from the preset.
-  if not overrides.enemy_type and not overrides.archetype and self._champion_damage_mult then
-    self.contact_damage = self.contact_damage / self._champion_damage_mult
-  end
-  self._champion_scale_mult, self._champion_damage_mult = champion_scale, champion_damage
+  self._champion_scale_mult = champion_scale
   print(string.format("[ENEMY] apply_overrides id=%s type=%s movement='%s' attack='%s' attack2='%s' behavior='%s'",
     tostring(go.get_id()),
     tostring(overrides.enemy_type),
@@ -1064,10 +1085,14 @@ local function apply_overrides(self, overrides)
     self._room_bounds = get_room_bounds(overrides.room_id)
   end
 
+  local applied_preset
   if overrides.enemy_type or overrides.archetype then
-    apply_enemy_type_config(self, overrides.enemy_type, overrides.archetype)
+    if apply_enemy_type_config(self, overrides.enemy_type, overrides.archetype) then
+      applied_preset = self.enemy_type_config
+    end
     self._type_config_applied = true
   end
+  EnemyOverrides.mark_placed(self, overrides, applied_preset)
   require("mvtk.combat.actor_elements").configure(self, self.enemy_type_config, overrides)
   EnemyOverrides.apply_projectiles(self, overrides,
     RuntimeSettings.section("enemy_defaults", require "developer.config.enemy_defaults"))
@@ -1078,24 +1103,6 @@ local function apply_overrides(self, overrides)
     RuntimeSettings.section("enemy_defaults", require "developer.config.enemy_defaults"))
   EnemyOverrides.apply_skin_override(self, overrides, print)
   apply_enemy_animation_config(self, self.enemy_type_config)
-
-  local difficulty_scale = nil
-  local spawner_already_scaled = overrides.difficulty_applied == true
-  if not spawner_already_scaled then
-    local health_mult = tonumber(overrides.health_mult)
-    local damage_mult = tonumber(overrides.damage_mult)
-    spawner_already_scaled = (health_mult and health_mult ~= 1.0)
-                          or (damage_mult and damage_mult ~= 1.0)
-  end
-  if overrides.difficulty_override and overrides.difficulty_override ~= "" and not spawner_already_scaled then
-    difficulty_scale = EnemyOverrides.resolve_difficulty_scaling(overrides.difficulty_override)
-    if difficulty_scale then
-      print(string.format("[ENEMY] Applying difficulty '%s': health=%.1fx damage=%.1fx",
-        tostring(overrides.difficulty_override),
-        difficulty_scale.health_mult or 1,
-        difficulty_scale.damage_mult or 1))
-    end
-  end
 
   if overrides.loot_table then
     self.loot_table = overrides.loot_table
@@ -1118,31 +1125,32 @@ local function apply_overrides(self, overrides)
     local elite_damage_mult = ELITE_CONFIG.damage_mult or 1.5
     local elite_speed_mult = ELITE_CONFIG.speed_mult or 1.0
     local elite_scale_mult = ELITE_CONFIG.scale_mult or 1.2
-    self.contact_damage = self.contact_damage * elite_damage_mult
     self._elite_speed_mult = elite_speed_mult
     apply_body_scale(self)
     print(string.format("[ENEMY] Elite variant activated - health=%.1fx damage=%.1fx speed=%.1fx scale=%.1fx",
       elite_health_mult, elite_damage_mult, elite_speed_mult, elite_scale_mult))
+  elseif overrides.elite == false then
+    self.elite = false
+    self._elite_speed_mult = 1.0
   end
 
   local health_mult = tonumber(overrides.health_mult) or 1.0
-  local damage_mult = tonumber(overrides.damage_mult) or 1.0
   local speed_mult = tonumber(overrides.speed_mult) or 1.0
 
-  if difficulty_scale then
-    health_mult = health_mult * (difficulty_scale.health_mult or 1.0)
-    damage_mult = damage_mult * (difficulty_scale.damage_mult or 1.0)
+  if typed or overrides.placement_damage_mult ~= nil then
+    self._placement_damage_mult = overrides.placement_damage_mult
   end
+  if typed or overrides.difficulty_damage_mult ~= nil then
+    self._difficulty_damage_mult = overrides.difficulty_damage_mult
+  end
+  self._outgoing_damage_factor = (self._placement_damage_mult or 1) * (self._difficulty_damage_mult or 1)
+    * (self.elite and (ELITE_CONFIG.damage_mult or 1.5) or 1) * champion_damage
 
   if self.elite then health_mult = health_mult * (ELITE_CONFIG.health_mult or 2.0) end
   health_mult = health_mult * champion_health
-  apply_body_scale(self)
+  apply_body_scale(self, true)
   compose_health(self, health_mult)
-  if damage_mult ~= 1.0 then
-    self.contact_damage = self.contact_damage * damage_mult
-  end
-  -- Movement patterns apply this multiplier exactly once. Keeping the base
-  -- speed intact also lets absolute chase_speed use the same multiplier rule.
+  -- Resolve the final speed at the point of use, with the authored source intact.
   self._speed_mult = speed_mult
 
   if overrides.facing then
@@ -1249,7 +1257,6 @@ local function apply_overrides(self, overrides)
     end
   end
   local positive_tuning_keys = {
-    "projectile_damage",
     "charge_distance", "charge_duration", "charge_cooldown",
     "attack_detection_range",
     "swoop_detection_range", "swoop_speed", "swoop_duration",
@@ -1263,7 +1270,7 @@ local function apply_overrides(self, overrides)
       self[tuning_key] = value
     end
   end
-  for _, tuning_key in ipairs({ "attack_windup", "attack_cooldown" }) do
+  for _, tuning_key in ipairs({ "attack_windup", "attack_cooldown", "projectile_damage" }) do
     local value = tonumber(overrides[tuning_key])
     if value and value >= 0 then
       self[tuning_key] = value
@@ -1359,13 +1366,14 @@ local function apply_overrides(self, overrides)
     EnemyGroundPhysics.settle(self)
   end
   require("mvtk.enemies.patterns.roster_patterns")._helpers.configure(self, overrides)
-  self.contact_damage = self.contact_damage * champion_damage
+  self._attack_contact_damage = disable_contact and self.contact_damage or nil
+  if disable_contact then self.contact_damage = 0 end
   if overrides.champion then self._champion = require("mvtk.enemies.champion").attach(self, overrides) end
   print(string.format("[ENEMY] Final patterns count=%d for %s (type=%s)",
     #self.patterns, tostring(go.get_id()), tostring(overrides.enemy_type)))
 end
 
-local function spawn_drop_collectible(self, drop_id, drop_config)
+local function spawn_drop_collectible(self, drop_id, drop_config, defeat_flag)
   if not drop_id or drop_id == "" then
     return false
   end
@@ -1388,6 +1396,9 @@ local function spawn_drop_collectible(self, drop_id, drop_config)
     id = id_str,
     value = scale_currency(drop_id, amount),
     from_enemy_drop = true,
+    runtime_reward_drop = true,
+    restart_drop = true,
+    enemy_defeat_flag = defeat_flag,
   })
   if not spawn_id then
     return false
@@ -1402,6 +1413,8 @@ local function spawn_drop_collectible(self, drop_id, drop_config)
     print(string.format("[ENEMY] Failed to spawn drop '%s': %s", tostring(drop_id), tostring(instance)))
     return false
   end
+  local drop = CollectibleManager.get_collectible and CollectibleManager.get_collectible(spawn_id)
+  if drop then drop.runtime_instance = instance end
   return true
 end
 local function projectile_direction(self, dir)
@@ -1438,19 +1451,20 @@ local function spawn_projectile(self, dir, speed)
     projectile_speed = 300
   end
   local projectile_damage = tonumber(self.projectile_damage)
-  if not projectile_damage or projectile_damage <= 0 then
+  if not projectile_damage or projectile_damage < 0 then
     projectile_damage = tonumber(self.enemy_type_config and self.enemy_type_config.projectile_damage)
   end
-  if not projectile_damage or projectile_damage <= 0 then
-    projectile_damage = tonumber(self.contact_damage) or 1
+  if not projectile_damage or projectile_damage < 0 then
+    projectile_damage = tonumber(self._attack_contact_damage or self.contact_damage) or 1
+    if projectile_damage <= 0 then projectile_damage = 1 end
   end
-  if projectile_damage <= 0 then projectile_damage = 1 end
   local properties = {
     dir = dx < 0 and -1 or 1,
     dir_x = dx,
     dir_y = dy,
     speed = projectile_speed,
     damage = projectile_damage,
+    enemy_damage_factor = self._outgoing_damage_factor,
     damage_type = self._attack_damage_type or "projectile",
     status_id = self._status_on_hit,
     status_chance = self._status_chance,
@@ -1484,7 +1498,7 @@ local function strike_player(self, attack)
   attack = type(attack) == "table" and attack or {}
   local direction = tonumber(attack.direction) or tonumber(self.facing) or 1
   direction = direction < 0 and -1 or 1
-  local damage = tonumber(attack.damage) or tonumber(self.contact_damage) or 1
+  local damage = tonumber(attack.damage) or tonumber(self._attack_contact_damage or self.contact_damage) or 1
   local knockback = tonumber(attack.knockback) or tonumber(self.contact_knockback_px) or 0
   local knockback_y = tonumber(attack.knockback_y) or 0
   local stun_t = tonumber(attack.stun_t) or tonumber(self.contact_stun_t) or 0.1
@@ -1494,7 +1508,7 @@ local function strike_player(self, attack)
   -- transition that removes the player between range-check and strike safe.
   local ok = pcall(function()
     local payload = DamagePayload.build({
-      amount = damage,
+      amount = require("mvtk.combat.outgoing_damage").scale(damage, self._outgoing_damage_factor),
       damage_type = self._attack_damage_type or "physical",
       status_id = self._status_on_hit,
       status_chance = self._status_chance,
@@ -1628,6 +1642,12 @@ function init(self)
   }
   self._base_max_health = self.max_health or 3
   self.health = self._base_max_health
+  self._publish_health = function(actor)
+    local mgr = get_enemy_manager()
+    if mgr and mgr.set_enemy_health then
+      mgr.set_enemy_health(actor.spawn_id, actor.health, actor.max_health)
+    end
+  end
   self.vel = v3(0,0,0)
   self.pos = go.get_position()
   self.facing = 1
@@ -1690,7 +1710,6 @@ function init(self)
   self._detection_range = 200       -- Detection range for chase behaviors
   self._chase_speed_mult = 1.0     -- Authored chase multiplier (1 = unchanged)
   self._speed_mult = 1.0           -- Per-instance Tiled movement multiplier
-  self._elite_speed_mult = 1.0     -- Elite movement multiplier, applied once
   self.chase_speed = nil
   self.patrol_distance = nil
   self.hover_height = nil
@@ -1705,6 +1724,8 @@ function init(self)
   self._alert_cooldown = 0          -- Cooldown before re-alerting
   self._group_coordination = nil    -- Cached GroupCoordination module
 
+  local held = self.appear_when and self.appear_when ~= "" and EnemyDormancy.starts_held(self)
+  self._presence_held = held or nil
   local baked_enemy_type = EnemyOverrides.resolve_enemy_type(baked_authoring.enemy_type)
   if baked_enemy_type then
     baked_authoring.enemy_type = baked_enemy_type
@@ -1713,7 +1734,7 @@ function init(self)
     self._spawn_overrides = EnemyOverrides.normalize(baked_authoring)
     local mgr = get_enemy_manager()
     local spawn_id = nil
-    if mgr and mgr.spawn_enemy then
+    if not held and mgr and mgr.spawn_enemy then
       local spawn_ok, result = pcall(mgr.spawn_enemy, baked_enemy_type, self.pos, overrides)
       if spawn_ok then
         spawn_id = result
@@ -1723,10 +1744,10 @@ function init(self)
     end
     overrides.spawn_id = spawn_id
     self.spawn_id = spawn_id
+    apply_overrides(self, overrides)
     if spawn_id and mgr and mgr.register_enemy_instance then
       pcall(mgr.register_enemy_instance, spawn_id, go.get_id())
     end
-    apply_overrides(self, overrides)
   else
     -- An untyped enemy skips apply_overrides; it still gets the profile's
     -- health once. A later apply_tiled_overrides recomputes from the base.
@@ -1740,7 +1761,12 @@ function init(self)
     require("mvtk.combat.actor_elements").configure(self, nil, baked_authoring)
     require("mvtk.enemies.patterns.roster_patterns")._helpers.configure(self, EnemyOverrides.normalize(baked_authoring))
   end
-  if EnemyDefeats.is_suppressed(self) then
+  if self.appear_when and self.appear_when ~= "" then
+    self._presence_start_facing, self._presence_start_rotation = self.facing, go.get_rotation()
+  end
+  if held then
+    EnemyDormancy.hold(self)
+  elseif EnemyDefeats.is_suppressed(self) then
     if self.spawn_id then
       local mgr = get_enemy_manager()
       if mgr and mgr.unregister_enemy_instance then mgr.unregister_enemy_instance(self.spawn_id) end
@@ -2037,6 +2063,8 @@ end
 function update(self, dt)
   if self._terrain_fix_x then self._terrain_fix_x, self._terrain_fix_y = nil, nil end
   if self._dormant or (self._room_asleep and not self._dying) then return end
+  if (self._spawn_owner or not self.spawn_id or (self.appear_when and self.appear_when ~= ""))
+      and require("mvtk.enemies.enemy_dormancy").registry_held() then return end
   if Util.actor_probe then Util.actor_probe(self, go.get_id(), go.get_world_position()) end
   if Pause and Pause.get and Pause.get() then return end
   local Clock = require "mvtk.enemies.decision_clock"
@@ -2105,6 +2133,7 @@ end
 end
 
 function final(self)
+  require("mvtk.world.presence_hold").finish_retirement(".")
   if self._champion then self._champion:release(self, "unloaded") end
   if self._ambush_url then
     require("mvtk.world.trigger_bus").unregister(self._ambush_trigger_id, self._ambush_url)
@@ -2159,6 +2188,14 @@ local function revive_enemy(self)
   self._vy, self._airborne, self._forced_airborne = 0, false, false
   self.pos = v3(self.start_pos)
   go.set_position(self.pos)
+  if self._presence_start_facing then
+    self.facing = self._presence_start_facing
+    go.set_rotation(self._presence_start_rotation)
+    set_enemy_hflip(self)
+    pcall(msg.post, "#anim", MSG_ANIM_SET_FACING, {dir = self.facing})
+    self._simple_movement_state, self._contact_damage_mult, self.shielded = nil, nil, nil
+    self._patrol_vx, self._patrol_vy, self._patrol_sway_y = nil, nil, nil
+  end
   self._dying, self._died, self._death_deleted = nil, nil, nil
   self._delete_after_death_t, self._anim_locked = nil, false
   self._anim_lock_state, self._current_loop_anim = nil, nil
@@ -2180,6 +2217,7 @@ local function revive_enemy(self)
   if self._spawn_key and mgr and mgr.spawn_enemy then
     self.spawn_id = mgr.spawn_enemy(self._spawn_key, self.start_pos, self._spawn_overrides)
     if self.spawn_id then
+      self:_publish_health()
       mgr.register_enemy_instance(self.spawn_id, go.get_id())
       mgr.set_enemy_position(self.spawn_id, self.pos)
       if self.group_id then
@@ -2198,6 +2236,20 @@ end
 local function lifecycle_message(self, message_id)
   -- CP04b: the room's hide/show broadcast puts this enemy to sleep or wakes it.
   if message_id == hash("disable") or message_id == hash("enable") then require("mvtk.map.streaming.room_sleep").note(self, message_id); return true end
+  if message_id == hash("presence_hold") then
+    -- The companion publishes the latest state before queuing the message.
+    -- Read it here so an older queued notification cannot undo a newer hold.
+    if EnemyDormancy.registry_held() then
+      if not self._presence_held then
+        EnemyDormancy.hold(self)
+        if self._dying then end_enemy_death(self) end
+      end
+    elseif EnemyDormancy.release(self) then
+      revive_enemy(self)
+    end
+    return true
+  end
+  if self._presence_held or EnemyDormancy.registry_held() then return true end
   if message_id == hash("enemy_revive") then revive_enemy(self); return true end
   if self._dormant then return true end
   if message_id == MSG_ANIM_DONE then
@@ -2220,6 +2272,8 @@ local function die(self, ctx)
   end
   ctx = ctx or {}
   if ctx.drops ~= false then
+    local RewardDrops = require "mvtk.collectibles.reward_drops"
+    local defeat_flag = EnemyDefeats.permanent_defeat_flag(self)
     -- Drop loot (use override loot_table or default loot factory)
     local handled_drops = false
     if self.loot_table then
@@ -2228,18 +2282,19 @@ local function die(self, ctx)
       if LootTables[self.loot_table] then
         local loot = LootTables[self.loot_table]
         local LootTableDrops = require "mvtk.enemies.loot_table_drops"
-        local RewardDrops = require "mvtk.collectibles.reward_drops"
         local id_prefix = RewardDrops.enemy_drop_id(self) .. "_"
         local drops = RewardDrops.plan(LootTableDrops.roll(loot), CollectibleTypes, id_prefix)
         for _, drop in ipairs(drops) do
           if drop.value then drop.value = scale_currency(drop.type, drop.value) end
         end
-        RewardDrops.spawn(drops, go.get_position())
+        RewardDrops.spawn(drops, go.get_position(), { config = {
+          restart_drop = true, from_enemy_drop = true, enemy_defeat_flag = defeat_flag,
+        } })
         handled_drops = true
       end
     elseif self.drops and type(self.drops) == "table" then
       for drop_id, drop_config in pairs(self.drops) do
-        local ok_spawn = spawn_drop_collectible(self, drop_id, drop_config)
+        local ok_spawn = spawn_drop_collectible(self, drop_id, drop_config, defeat_flag)
         if ok_spawn then
           handled_drops = true
         end
@@ -2248,15 +2303,17 @@ local function die(self, ctx)
       -- Fallback to simple loot factory
       local f = msg.url(nil, go.get_id(), hash("loot_factory"))
       if go.exists(f) then
-        local ok, err = pcall(factory.create, f, go.get_position(), nil, { amount = Multipliers.scale_amount("loot", 5) }, 1)
+        local ok, coin = pcall(factory.create, f, go.get_position(), nil, { amount = Multipliers.scale_amount("loot", 5) }, 1)
         if not ok then
-          print(string.format("[ENEMY] Failed to create loot: %s", tostring(err)))
+          print(string.format("[ENEMY] Failed to create loot: %s", tostring(coin)))
+        elseif coin and defeat_flag then
+          RewardDrops.track_coin(coin, defeat_flag)
         end
       elseif not handled_drops then
         print("[ENEMY] Loot factory missing; skipping loot drop")
       end
     end
-    require("mvtk.collectibles.random_drops").on_enemy_defeat(self, go.get_position())
+    require("mvtk.collectibles.random_drops").on_enemy_defeat(self, go.get_position(), defeat_flag)
   end
   if self.spawn_id then
     local ok_mgr, EnemyMgr = pcall(require, "mvtk.enemies.enemy_manager")
@@ -2313,6 +2370,7 @@ local function apply_damage_message(self, message, sender)
   if DamageCalc.damage_probe then DamageCalc.damage_probe(go.get_id(), amt) end
   if amt > 0 then
     self.health = (self.health or 0) - amt
+    if self.spawn_id then self:_publish_health() end
     if self._champion then self._champion:on_damage(self) end
     require("mvtk.core.game_events").emit("enemy_damaged", {
       amount = amt, by_player = DamagePayload.source_is(incoming, C.URL.PLAYER),
@@ -2457,6 +2515,10 @@ function on_message(self, message_id, message, sender)
     end
     local other = message.other_id
     if other and message and message.group and message.group == hash('player') then
+      if require("mvtk.player.crouch_cover").blocks_fixture(sender or "#co") then return end
+      local base = (tonumber(self.contact_damage) or 1) * (self._contact_damage_mult or 1)
+      local dmg = require("mvtk.combat.outgoing_damage").scale(base, self._outgoing_damage_factor)
+      if dmg <= 0 then return end
       local target_key = tostring(other)
       local contact_cd = tonumber(self.contact_damage_cooldown) or 0
       if contact_cd > 0 then
@@ -2465,7 +2527,6 @@ function on_message(self, message_id, message, sender)
           return
         end
       end
-      local dmg = (tonumber(self.contact_damage or 1) or 1) * (self._contact_damage_mult or 1)
       local px = 0
       local ok_pos, ppos = pcall(go.get_world_position, other)
       if ok_pos and ppos then px = ppos.x end
@@ -2508,10 +2569,15 @@ function on_message(self, message_id, message, sender)
     end
   elseif message_id == C.MSG.KILLED then
     self.health = 0
+    if self.spawn_id then self:_publish_health() end
     die(self, {cause = "killed", source_attack = tostring(message.source or "")})
     return
   elseif message_id == DAMAGE_MSG or message_id == HIT_MSG then
     apply_damage_message(self, message, sender)
+  elseif message_id == hash("mvtk_heal_enemy") then
+    self.health = math.min(self.health + message.amount, self.max_health)
+    if self.spawn_id then self:_publish_health() end
+    if self._champion then self._champion:on_damage(self) end
   elseif message_id == hash('mvtk_counter') then
     -- Counter-hit from a player parry: apply a brief heavy stun
     self.stunned_t = math.max(self.stunned_t or 0, 0.40)

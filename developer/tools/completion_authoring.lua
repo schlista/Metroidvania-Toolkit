@@ -85,10 +85,13 @@ function M.validate(cfg,index,bosses,layout,tracking,grant_env)
                 abilities=require "developer.config.abilities",upgrades=require "developer.config.upgrades",
                 weapons=require "developer.config.weapons",charms=require "developer.config.charms",
                 collectible_types=require "developer.config.collectible_types",key_ids=require "mvtk.core.key_ids",
-                world_census=require "developer.config.world_census_generated",leveling=require "developer.config.leveling"})
+                world_census=require "developer.config.world_census_generated",leveling=require "developer.config.leveling",
+                world_colors=require "developer.config.world_colors"})
             local env=Model.copy(grant_env); env.once_key="ending:"..tostring(ending.id)
             local _,diags=require("mvtk.game.grant_spec").validate(ending.reward,env)
-            for _,d in ipairs(diags) do report("invalid_ending_reward",d.message,d.severity) end
+            for _,d in ipairs(diags) do
+                report(d.code=="grant_color_off" and d.code or "invalid_ending_reward",d.message,d.severity)
+            end
         end
     end
     return ds

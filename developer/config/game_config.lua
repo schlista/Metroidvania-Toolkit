@@ -42,7 +42,7 @@ local Config = {}
 Config.build = {
     -- Game version string (shown in menus, logs)
     -- Format: major.minor.patch (e.g., "1.0.0", "0.5.2")
-    version = "0.2.0",
+    version = "0.3.0",
 
     -- Save format version number
     -- IMPORTANT: Increment this when you change save data structure
@@ -239,8 +239,16 @@ Config.player = {
     -- Respawn behavior after death
     respawn = {
         -- Protection after a death respawn (seconds, minimum 0). Blocks all
-        -- damage, including lethal hits. Rests and loading keep 0.5 seconds.
+        -- damage, including lethal hits. Counted from arrival, with the restart
+        -- fade-in added. Rests and loading keep 0.5 seconds.
         iframes = 0.5,
+        -- Seconds to fade to black when a saved restart begins.
+        restart_cover_fade = 0.001,
+        -- Seconds from requesting the cover to replacing the loaded rooms.
+        -- Allow the cover to reach black before the rooms are removed.
+        restart_rebuild_delay = 0.05,
+        -- Seconds to reveal the scene after arrival. Use 0 to reveal instantly.
+        restart_fade_in = 0.3,
     },
 
     -- Optional player animation remaps.
@@ -375,10 +383,8 @@ Config.performance = {
 -- Input handling configuration.
 
 Config.input = {
-    -- Analog stick deadzone (0.0 to 1.0)
-    -- Inputs below this threshold are ignored
-    -- Standard: 0.2-0.3
-    deadzone = 0.25,
+    -- Set the controller dead zone in game.project under input.gamepad_deadzone.
+    -- Gameplay thresholds are walk_stop_deadzone and stick_axis_snap_degrees in player_settings.lua.
 
     -- Input buffering: how long button presses are remembered
     -- Allows inputs during animations to execute when available
@@ -513,7 +519,7 @@ Config.elite = {
     -- 2.0 = double health
     health_mult = 2.0,
 
-    -- Damage multiplier for elite enemies
+    -- Factor for an Elite enemy's contact, attacks and combat-death hits.
     -- 1.5 = 50% more damage
     damage_mult = 1.5,
 

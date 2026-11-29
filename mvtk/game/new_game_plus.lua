@@ -90,6 +90,7 @@ function M.build_carry(modules, cfg)
         if modules.healing then keep("healing", {bonus_sources = (modules.healing.data or {}).bonus_sources}) end
     end
     if rules.bestiary then keep("bestiary") end
+    if rules.colors then keep("world_colors") end
     if rules.cutscenes_seen and modules.flags then
         local flags = {}
         for key, value in pairs(modules.flags.data or {}) do

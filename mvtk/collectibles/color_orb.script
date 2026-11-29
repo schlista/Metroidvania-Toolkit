@@ -1,0 +1,113 @@
+local Audio = require "mvtk.audio.audio"
+local Flags = require "mvtk.core.flags"
+local Grants = require "mvtk.game.grants"
+local Presence = require "mvtk.world.presence"
+local PresenceHold = require "mvtk.world.presence_hold"
+local Presentation = require "mvtk.tiled.object_presentation"
+local SoundBank = require "developer.config.sound_bank"
+local Util = require "mvtk.core.util"
+local WorldColors = require "mvtk.game.world_colors"
+
+go.property("channel", "red")
+go.property("levels", 1)
+go.property("orb_key", "")
+go.property("room_id", "")
+go.property("true_color", true)
+go.property("reveal_when", "")
+go.property("sound_collect", "collectible_sparkle")
+go.property("true_color_material", resource.material("/mvtk/render/materials/true_color_sprite.material"))
+go.property("reveal_time", 0.2)
+go.property("pulse_time", 1.4)
+go.property("pulse_alpha", 0.72)
+
+local function show(self, wanted, duration)
+    if self.shown == wanted then return end
+    self.shown = wanted
+    local set = self.hidden and Util.record_component_enabled or Util.post_component_enabled
+    set("#co", wanted and self.enabled)
+    if self.has_sprite then
+        Presentation.animate_alpha(go, "#sprite", wanted, 1, duration, self.pulse_time, self.pulse_alpha)
+        set("#sprite", wanted)
+    else
+        Presentation.show_with_style(wanted, self.material, duration, self.pulse_time, self.pulse_alpha)
+    end
+end
+
+local function remove(self, collected)
+    self.taken = true
+    show(self, false, 0)
+    if collected then
+        Presentation.emit("collected", nil, true)
+    else
+        Presentation.restore(nil, true)
+    end
+    go.delete()
+end
+
+local function refresh(self, animate)
+    local revision = Presence.revision()
+    if self.revision ~= revision then
+        self.revision = revision
+        if Flags.has(self.taken_flag) then
+            remove(self, false)
+            return
+        end
+        self.revealed = Presence.present(self.reveal_when, nil)
+    end
+    local held = self.held or PresenceHold.is_held(".")
+    show(self, self.revealed and not held and not self.hidden, animate and self.reveal_time or 0)
+end
+
+function init(self)
+    self.taken_flag = "color_orb_taken_" .. self.orb_key
+    self.enabled = WorldColors.enabled()
+    self.has_sprite = Util.component_exists("#sprite")
+    self.material = self.enabled and self.true_color and self.true_color_material or nil
+    if self.has_sprite then
+        local channel = WorldColors.settings().channels[self.channel]
+        local swatch = channel and channel.swatch
+        if swatch then go.set("#sprite", "tint", vmath.vector4(swatch.r, swatch.g, swatch.b, 1)) end
+        if self.material then go.set("#sprite", "material", self.material) end
+    end
+    refresh(self, false)
+end
+
+function update(self)
+    if not self.taken and self.revision ~= Presence.revision() then refresh(self, true) end
+end
+
+function on_message(self, message_id, message)
+    if self.taken then return end
+    if message_id == PresenceHold.MSG then
+        self.held = message.held == true
+        refresh(self, false)
+        return
+    end
+    if message_id == hash("disable") or message_id == hash("enable") then
+        self.hidden = message_id == hash("disable")
+        refresh(self, false)
+        return
+    end
+    if message_id ~= hash("trigger_response") or not message.enter or message.other_group ~= hash("player")
+        or not self.shown or not self.enabled or self.held or PresenceHold.is_held(".") then return end
+    -- A condition or a second instance of this same orb may have changed in
+    -- this frame, before the revision check in update.
+    if self.revision ~= Presence.revision() then refresh(self, false) end
+    if self.taken or not self.shown then return end
+    -- A free grant can commit its flags and once key with no active entries.
+    -- That is how an orb is still taken when its colour is already at the cap.
+    local ok, result = Grants.grant("color:" .. self.channel .. ":" .. self.levels, {
+        source = "color_orb", reason = "color_orb", once_key = "color_orb:" .. self.orb_key,
+        set_flags = {[self.taken_flag] = true}, notify = false,
+    })
+    if ok or result.code == "already_granted" then
+        remove(self, true)
+        local sound = self.sound_collect
+        if SoundBank.sfx[sound] then Audio.sfx(sound) end
+    end
+end
+
+function final(self)
+    Presentation.release_unbound()
+    Util.forget_component_states(".")
+end

@@ -51,13 +51,108 @@ After changing rooms, stop the game and choose **Project ▸ Reload Editor Scrip
 
 ## Known limitations
 
-- Vector text, the default, cannot be drawn on OpenGL ES 2 or WebGL 1 devices. Game Settings ▸ Languages ▸ Text rendering ▸ Distance field runs everywhere.
+### Platforms and updates
+
+- Saves are not guaranteed to load in a newer toolkit version. Each version's [release notes](CHANGELOG.md) say whether to start a new save slot.
 - macOS and Linux are experimental. On Linux, use Tiled's AppImage or a normal distribution package;
   Flatpak and Snap builds may need different extension paths and permissions. On macOS, say whether
   your Defold is the Apple Silicon (`arm64`) or Intel (`x86_64`) build when you report a problem.
+
+### Spine hero
+
 - The sprite player is the supported player. Spine is an optional add-on
   (**Project ▸ Spine Add-on...**) and needs your own Spine Editor license.
-- Saves are not guaranteed to load in a newer toolkit version. Each version's [release notes](CHANGELOG.md) say whether to start a new save slot.
+- If a Spine clip is missing, the hero can stay in the previous pose.
+- The shipped Spine rig conversion script can fail on rigs with effect images that share a filename in different folders.
+- A Spine attack overlay can snap back to the underlying pose when it ends.
+- A flat Pressure Plate can miss a Spine hero whose body box ends above it.
+- The grapple rope can start beside the Spine hero’s hand for a few frames as the catch clip blends in.
+- A short grapple pull to a ring in open air can put the Spine hero beside or away from the ring.
+
+### Controller
+
+- The aim stance can read a diagonal differently from ordinary aiming, and a strict toward-wall jump can lose the toward-wall part of a leaning stick.
+- The stick snap angle is file-only and changes to it take effect when the player settings reload.
+- An underwater Dash can miss a new direction pressed in the same frame.
+- After a safe return, a held keyboard direction needs a fresh press, while a held stick direction can carry through.
+- A diagonal stick push in Settings can change a value and move to another row at the same time.
+- Settings has no controller button legend.
+- Controller trigger thresholds are shared and can only be changed in the bindings file.
+- A stick held while opening the map can pan it, and the death screen does not use the stick for navigation.
+- A controller that stops reporting without a disconnect event can keep its held inputs, and another controller taking over can register a trigger it was already holding.
+- Letting go and pulling a trigger again while the window is minimised can still count as one hold on return.
+
+### Movement and combat
+
+- An up or down air dash can only use an existing movement state for its clip.
+- A melee hitbox can start at the hero’s origin for its first frame.
+- There is no movement sound trigger for wall sliding.
+- A melee attack with its hitbox well ahead of the hero can miss an enemy pressed against the hero.
+- A ledge climb onto the top of a tall wall was once cut short on a 240 Hz display. The cause is not yet known.
+- Ladder clips play at the same speed even when the player climbs slowly, so hands can slide past the rungs.
+- An ordinary crouch still cannot fit under a low roof.
+- A pulled block can lag the hero at the start of a pull and stop farther from a wall at 240 Hz than at 60 Hz.
+- A fall at a wall’s top corner can end in a cling at one refresh rate and a landing at another, and the sprite hero still uses the timing of the initial contact to catch a ledge.
+- A ladder’s grab zone can turn a hero who is still hanging from an overlapping ledge.
+- Closely stacked one-way floors can still catch a drop awkwardly, especially if the player reverses direction or a platform moves.
+- A fresh overlap just after an air dash or Blink can keep an Intangible Barrier open.
+- A rising wall kick below a ledge can leave a separate air jump available.
+- A ledge can fail to catch when the face and its walkable top belong to different collision objects.
+- Interact can grab a nearby Pushable Block even while its prompt says Rest.
+- A ladder grab on the same frame as Jump or Dash can spend the air move and then cancel it.
+- Overlapping ladder triggers can choose an unintended ladder, and a ladder does not hand a climb directly to a climb mesh or hang bar.
+- A jump off a ladder at a seam can leave the old ladder selected until the hero drops, and turning off Snap to center can leave a climber attached after moving out sideways.
+- A late attack during grapple release can turn as the release ends, and a queued combo can start with the previous hit’s facing.
+- A Dash taken on the same frame as a hit can reverse the recoil, and a sprite hero can move during a hit freeze by dropping through a one-way floor.
+- A sprite hero’s hands can appear to hang away from a ledge.
+- Hurt and death use the same clips in and out of water.
+- The swimming attack list, swimming parry switch and charge-ready cue are set in configuration files.
+- If a grapple strike’s overlay ends without its completion message, its facing can remain locked until another overlay finishes.
+- With Super Jump unlocked, charging it from a still crouch removes the cover that would let the hero duck a high hit.
+
+### Restart and Try Again
+
+- A custom death menu that ignores `death_body_falling` and `death_body_at_rest` can freeze the camera before the body lands.
+- A very late restart can place the hero under the reopened death menu, and an earlier fade can uncover a newer restart.
+- A restart cover fade set longer than the rebuild delay can show the rooms being replaced.
+- Try Again can bring back enemies in neighbouring loaded rooms according to their respawn rules.
+- A player can move during the restart fade-in and a kill hazard can still kill during that fade.
+- Sounds and particles can outlast the room objects that started them.
+- Replacing many loaded rooms at once can hitch, and a prior room load error can make Try Again fail.
+- Minimap markers discovered after the save can remain discovered after Try Again.
+- An unclaimed drop from an enemy that stays defeated is lost if you quit to the title before picking it up, as in 0.2.0.
+- A drop from an enemy that stays defeated is lost if you pick it up after the last save and then die and use Try Again, as in 0.2.0.
+
+### Bosses and enemies
+
+- If an Enemy’s type cannot be resolved, its literal fallback speeds do not follow World scale.
+- A custom Spine boss clip declaration must match the export because the toolkit cannot check the rig’s available clips during play.
+- Boss weak points follow the boss’s root even when the body hurtbox follows a bone.
+- An entrance sound cue that has yet to play is discarded when the entrance ends.
+- Increasing an enemy’s size grows its art and body without extending its attack reach.
+- An enemy damage multiplier of 0 leaves its damage unchanged.
+- An enemy’s timed swipe cannot be ducked.
+
+### HUD and menus
+
+- Vector text, the default, cannot be drawn on OpenGL ES 2 or WebGL 1 devices. Game Settings ▸ Languages ▸ Text rendering ▸ Distance field runs everywhere.
+- The cooldown flash can still appear with its visibility setting off.
+- A Sign shown as a toast can cut off text that does not fit on one line.
+- Journal Records shows ten rows a page by default, so an eleventh row sits alone on a second page. `list.page_size` in `developer/config/menu_settings.lua` (up to 12) sets the page size of every list.
+- Adding backing to colour meters can move the segments relative to the offset you set.
+- At HUD scale 2, showing the optional Abilities testing line can cover part of the oxygen meter.
+- A tutorial box can cover a Sign’s text.
+- The VSync notice says a restart is required even though VSync changes apply at once, and a numbered frame-rate limit ignores VSync.
+
+### Tiled and Prepare & Check
+
+- Objects outside the live appearance list, such as Ladders, wait for the next room build to appear.
+- Encounter Spawn rejects live appearance, and elevators and multi-instance platforms have no appearance condition.
+- Prepare & Check can warn about the toolkit’s own world-state tile layers.
+- If your Tiled originals move to another folder, for example in a copy of your game on another computer, Tiled asks before overwriting each room you exported earlier.
+- A Player Start’s facing setting is ignored, so the hero starts facing east.
+- Prepare & Check checks the grapple hand bone but leaves the player bone map and boss hurtbox bone to be checked at run time.
+- The Layout Editor’s S and E shortcuts also reach gameplay input.
 
 ## Report a problem
 

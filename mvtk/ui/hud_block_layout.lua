@@ -74,7 +74,8 @@ function M.pack(records, order, scale)
             return ay > by
         end)
     end
-    for _, slot in ipairs(order or {}) do
+    local included = {}
+    for _, slot in ipairs(order) do
         local id = type(slot) == "table" and slot.id or slot
         local record = records[id]
         -- Unimplemented column owners still have a reserved slot, never nodes
@@ -82,7 +83,17 @@ function M.pack(records, order, scale)
         if not record and type(slot) == "table" then
             record = { block = { id = id }, entry = { anchor = "top_right", offset = slot.offset }, shown = false }
         end
-        if record and record.entry.anchor == "top_right" then column[#column + 1] = record end
+        if record and record.entry.anchor == "top_right" and (not record.block.pack_when_shown or record.shown) then
+            column[#column + 1] = record
+            included[id] = true
+        end
+    end
+    -- Older copied columns can omit optional blocks. An active one packs
+    -- after their last slot, and an inactive one never reserves a distance.
+    for id, record in pairs(records) do
+        if not included[id] and record.block.pack_when_shown and record.shown and record.entry.anchor == "top_right" then
+            column[#column + 1] = record
+        end
     end
     for i, record in ipairs(column) do
         local entry = Model.copy(record.entry)
@@ -90,7 +101,7 @@ function M.pack(records, order, scale)
         entry.offset.y = (entry.offset.y or 0) + freed
         -- Offsets themselves stay unscaled. Enlarged shown blocks can need
         -- more room than the authored slots; push the next one below them.
-        if record.shown then entry.offset.y = -math.max(-entry.offset.y, bottom) end
+        if record.shown then entry.offset.y = -math.max(-entry.offset.y, bottom, entry.top_floor or 0) end
         entries[record.block.id] = entry
         if record.shown then
             bottom = math.max(bottom, -entry.offset.y + record.size.h * scale)
@@ -119,5 +130,10 @@ function M.below_minimap(entry, rect, gap, top_floor)
     local column_top = rect.shown and (rect.bottom + gap) or rect.top
     result.offset.y = -math.max(column_top, top_floor or entry.top_floor or 0)
     return result
+end
+
+function M.height_below_anchor(entry, design_height)
+    local _, y, pivot = HudLayout.position(entry, 0, design_height)
+    if pivot:sub(1, 1) == "N" then return math.max(0, y) end
 end
 return M

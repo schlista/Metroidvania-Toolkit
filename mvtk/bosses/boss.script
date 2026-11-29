@@ -28,10 +28,6 @@ local Debug = Util.require_config("developer.config.debug_config", {
     global = { enable = false },
 })
 local Defaults = Util.require_config("developer.config.boss_defaults", {
-    contact_damage       = 2,
-    contact_damage_interval = 0.5,
-    contact_knockback_x  = 120,
-    contact_knockback_y  = 80,
     default_sprite_size  = 64,
     hurt_flash_color     = { 1.0, 0.5, 0.5, 1.0 },
     hurt_flash_duration  = 0.1,
@@ -165,8 +161,8 @@ local function get_visual_component_override(self)
 end
 
 local function get_visual_type(self)
-    local configured = self.config and self.config.boss_visual_type or self.boss_visual_type
-    local visual_type = normalize_visual_type(configured)
+    local visual_type = normalize_visual_type(self.config and self.config.boss_visual_type)
+        or normalize_visual_type(self.boss_visual_type)
     if visual_type then
         return visual_type
     end
@@ -489,16 +485,22 @@ function init(self)
     -- active from the first combat frame.
     self.phase_controller:apply_phase_modifiers(1)
 
-    -- Intro animation is opt-in and uses the same slots as boss phase clips.
-    -- Remember the actual atlas alias as a canonical completion hash.
-    local intro_override = normalize_hash_string(self.intro_animation)
-    self._intro_state = nil
-    if intro_override and intro_override ~= "none" then
-        self:play_animation(BossAnimations.resolve_or_key(self, intro_override), false)
-        self._intro_state = require("mvtk.animation.names").canon(self.current_animation)
+    local intro, seen_key, legacy_intro = require("mvtk.bosses.boss_intro").select(self.boss_data,
+        normalize_hash_string(self.intro_animation), true)
+    local clip = intro and BossAnimations.resolve_or_key(self, intro)
+    if clip and not uses_spine_visual(self) then
+        clip = BossAnimations.present_in_atlas(get_sprite_atlas(self), clip)
     end
-    -- play_animation returns nothing; a missing atlas clip leaves this nil.
-    if not self.current_animation then
+    if clip and legacy_intro then
+        self.boss_data.intro_active = false
+        self:play_animation(clip, false)
+        self._legacy_intro_completion = require("mvtk.animation.names").canon(self.current_animation)
+    elseif clip then
+        self.state_machine:change_state(StateMachine.STATES.INTRO, {
+            clip = clip, duration = self.config.intro_duration, seen_key = seen_key,
+        })
+    else
+        self.boss_data.intro_active = false
         self:play_animation(BossAnimations.resolve_or_key(self, "idle"), true)
     end
 
@@ -517,14 +519,23 @@ function init(self)
             end
         end
     end
+    if self.config.hurtbox then
+        require("mvtk.bosses.boss_hurtbox").create(self, uses_spine_visual(self))
+    end
     print(string.format("[BOSS] %s initialized", self.config.name))
 end
 
 function final(self)
+    if self.boss_data and self.boss_data.hurtbox_id then
+        require("mvtk.bosses.boss_hurtbox").retire(self.boss_data)
+    end
+    require("mvtk.bosses.boss_cues").clear(self)
+    require("mvtk.bosses.boss_clips").hold(self, false)
     if BossManager.actor_probe then BossManager.actor_probe(go.get_id()) end
     require("mvtk.bosses.boss_motion").clear(go.get_id())
     CombatFeedback.set_target_owner(go.get_id(), false)
     require("mvtk.bosses.attack_runtime").cancel(self, "removed")
+    if self.boss_data and self.boss_data.intro_active then self.state_machine:exit_intro() end
     if self._locomotion then self.state_machine:interrupt_locomotion() end
     -- Remove from manager
     if self.boss_id then
@@ -543,9 +554,28 @@ function update(self, dt)
     -- exactly like enemy.script: freeze the state machine, movement and new
     -- attacks while paused.
     if require("mvtk.core.pause").get() then
+        require("mvtk.bosses.boss_clips").hold(self,
+            self.boss_data ~= nil and not (self.boss_data.defeated or self._defeat_started))
+        if self.boss_data and self.boss_data.hurtbox_id then
+            require("mvtk.bosses.boss_hurtbox").follow(self)
+        end
         return
     end
+    require("mvtk.bosses.boss_clips").hold(self, false)
     local game_dt = require("mvtk.bosses.boss_clock").delta(dt, require("mvtk.core.pause"))
+    if not self.boss_data.defeated and require("mvtk.bosses.boss_intro").blocks(self.boss_data) then
+        if self._paused_animation then
+            local event = self._paused_animation
+            self._paused_animation = nil
+            dispatch_message(self, event.id, event.message, event.sender)
+        end
+        if self.boss_data.intro_active and not require("mvtk.bosses.boss_intro").waits_for_opening(self.boss_data) then
+            self.state_machine:advance_frame(0, game_dt, 0)
+            self:update_sprite_facing()
+        end
+        return
+    end
+    local was_defeated = self._defeat_started
     self._in_boss_update = true
     require("mvtk.bosses.boss_motion").update(go.get_id(), game_dt)
     if self._paused_animation then
@@ -563,13 +593,13 @@ function update(self, dt)
     if self.boss_data.defeated then
         require("mvtk.bosses.attack_runtime").cancel(self, "defeat")
         self.boss_data._boss_step, self.boss_data._boss_clock_at = nil, nil
-        self._next_contact_hit = nil
         if self._locomotion then self.state_machine:interrupt_locomotion() end
         self._in_boss_update = false
         -- Ensure defeat flow runs even if boss was killed externally
         if self.state_machine and not self.state_machine:is_state(StateMachine.STATES.DEFEATED) then
             self.state_machine:change_state(StateMachine.STATES.DEFEATED)
         end
+        require("mvtk.bosses.boss_cues").advance_defeat(self, was_defeated and game_dt or 0)
         return
     end
 
@@ -627,6 +657,7 @@ function update(self, dt)
 
     -- Update sprite facing
     self:update_sprite_facing()
+    if self.boss_data.hurtbox_id then require("mvtk.bosses.boss_hurtbox").follow(self) end
 end
 
 function on_message(self, message_id, message, sender)
@@ -642,6 +673,13 @@ function on_message(self, message_id, message, sender)
                 id = message_id, message = message, sender = sender,
             }
         end
+        return
+    end
+    if require("mvtk.bosses.boss_intro").blocks(self.boss_data)
+        and (message_id == MSG_DAMAGE or message_id == MSG_APPLY_DAMAGE
+            or message_id == MSG_CONTACT_POINT_RESPONSE or message_id == hash("mvtk_boss_body_contact")
+            or message_id == hash("mvtk_boss_stagger")
+            or message_id == hash("mvtk_boss_counter") or message_id == hash("mvtk_boss_shield_break")) then
         return
     end
     if message_id == MSG_DAMAGE or message_id == MSG_APPLY_DAMAGE then
@@ -672,6 +710,7 @@ function on_message(self, message_id, message, sender)
                 self.state_machine.state_data.stun_timer = 0
             end
             self:play_animation(BossAnimations.resolve_or_key(self, "stagger"), false)
+            require("mvtk.bosses.boss_cues").event(self, "stagger")
         else
             -- A queued trigger may arrive after a boss phase transition begins.
             require("mvtk.bosses.boss_stagger").reset(self.boss_data.stagger)
@@ -703,57 +742,33 @@ function on_message(self, message_id, message, sender)
         self.state_machine:change_state(StateMachine.STATES.DEFEATED)
 
     elseif message_id == MSG_ANIMATION_DONE then
+        if self._defeat_started then return end
         -- A configured intro may also name a death clip; consume it first.
-        if self._intro_state and message.state == self._intro_state then
-            self._intro_state = nil
-            self.current_animation = nil
-            self:play_animation(BossAnimations.resolve_or_key(self, "idle"), true)
+        if self._legacy_intro_completion and message.state == self._legacy_intro_completion then
+            if (message.track or 1) == 1 then
+                self._legacy_intro_completion = nil
+                self:play_animation(BossAnimations.resolve_or_key(self, "idle"), true, true)
+            end
             return
         end
+        if self._intro_completion and message.state == self._intro_completion then
+            if (message.track or 1) == 1 then
+                self._intro_completion = nil
+                self.state_machine:finish_intro()
+            end
+            return
+        end
+        if self.boss_data and self.boss_data.intro_active then return end
         -- Animation finished
         local state = normalize_hash_string(message and message.state)
-        local death_anim = BossAnimations.resolve_or_key(self, "death")
-        local is_death = (state == death_anim) or state == "death" or state == "die"
-
-        if state and self.current_animation == state and not is_death then
+        if state and self.current_animation == state then
             self.current_animation = nil
         end
-        if is_death then
-            -- Delete immediately after death animation
-            go.delete()
-            return
-        end
 
-    elseif message_id == MSG_CONTACT_POINT_RESPONSE then
-        -- Collision with player (contact damage)
-        if self.boss_data and self.boss_data.defeated then
-            return
-        end
-        if message.group == hash("player") and not self._active_charge
-            and not (self.boss_data and self.boss_data._burrowing) then
-            local Clock = require "mvtk.bosses.boss_clock"
-            local now = Clock.time(self.boss_data)
-            if self._next_contact_hit and not Clock.reached(now, self._next_contact_hit) then return end
-            local interval = self.config.contact_damage_interval or Defaults.contact_damage_interval or 0.5
-            self._next_contact_hit = now + interval
-            local damage = self.config.contact_damage or Defaults.contact_damage or 2
-            local mult = (self.boss_data and self.boss_data.damage_multiplier) or 1.0
-            local amount = damage * mult
-            local dir = self.facing or 1
-            local player_pos = Detection.get_player_position()
-            if player_pos then dir = player_pos.x < go.get_position().x and -1 or 1 end
-            local kx_mag = self.config.contact_knockback_x or Defaults.contact_knockback_x or 120
-            local ky_mag = self.config.contact_knockback_y or Defaults.contact_knockback_y or 80
-            msg.post(message.other_id, MSG_APPLY_DAMAGE, {
-                amount = amount,
-                source = self.boss_id,
-                boss_id = self.boss_id,
-                dir = dir,
-                kx = kx_mag * dir,
-                ky = ky_mag,
-                stun_t = self.config.contact_stun_t or Defaults.default_hit_stun,
-            })
-        end
+    elseif (message_id == MSG_CONTACT_POINT_RESPONSE and not (self.boss_data and self.boss_data.hurtbox_id))
+        or (message_id == hash("mvtk_boss_body_contact") and self.boss_data and self.boss_data.hurtbox_id
+            and sender and self.boss_data.hurtbox_id == sender.path) then
+        require("mvtk.bosses.boss_contact").on_contact(self, message, sender)
     end
 end
 
@@ -796,7 +811,7 @@ local function attack_context(self, phase)
     -- A boss inside its own Boss Arena fights anywhere in it. A boss with no
     -- arena starts with its room, so it waits until the player is close.
     local engage_range = tonumber(self.config.engage_range) or Defaults.engage_range or Fallback.engage_range
-    local near_wall_distance = Defaults.near_wall_distance or Fallback.near_wall_distance
+    local near_wall_distance = self.config.near_wall_distance or Defaults.near_wall_distance or Fallback.near_wall_distance
     local near_wall = rect and math.min(math.abs(boss_pos.x - rect.min_x),
         math.abs(boss_pos.x - rect.max_x)) <= near_wall_distance or false
     local partners_total, partners_alive = BossManager.get_group_partner_counts(self.boss_id)
@@ -817,7 +832,8 @@ local function attack_context(self, phase)
         dy = player_pos.y - boss_pos.y,
         facing = self.facing or 1,
         player_grounded = Detection.get_player_grounded(),
-        player_height_dead_band = Defaults.player_height_dead_band or Fallback.player_height_dead_band,
+        player_height_dead_band = self.config.player_height_dead_band or Defaults.player_height_dead_band
+            or Fallback.player_height_dead_band,
         boss_health = self:get_health_percent(),
         phase_time = require("mvtk.bosses.boss_clock").time(self.boss_data) - (self._phase_started_at or 0),
         sequence_wait = Defaults.sequence_wait or Fallback.sequence_wait,
@@ -874,6 +890,7 @@ execute_attack = function(self, attack_name, pattern)
 
     BossAttacks.execute_pattern(self, pattern, { play_animation = true,
         defer_timers = self._in_boss_update == true and self._attack_due == nil })
+    require("mvtk.bosses.boss_cues").flush_fight(self)
 
     -- Play attack sound
     if self.config.audio and self.config.audio.attack then
@@ -953,10 +970,11 @@ end
 
 --- Play animation
 -- @param animation_name Animation name
--- @param loop Whether to loop
+-- @param loop Use "hold" for a state-managed one-shot, false for a normal one-shot, or true to loop
 -- @param force If true, re-triggers even when the same animation is already playing
 --              (e.g. chained attacks of the same name, repeat hurt reactions).
-play_animation = function(self, animation_name, loop, force)
+-- @param rate Optional one-shot playback rate
+play_animation = function(self, animation_name, loop, force, rate)
     if not animation_name or animation_name == "" then
         return
     end
@@ -968,14 +986,23 @@ play_animation = function(self, animation_name, loop, force)
             return
         end
     end
-    if self.current_animation == animation_name and not force then
+    local state_data = self.state_machine.state_data
+    if state_data and state_data.transition_clip == animation_name then
+        return
+    end
+    if self.current_animation == animation_name and not force and loop ~= "hold" then
         return
     end
 
     self.current_animation = animation_name
     -- Boss phase triggers call this from their own script, so "#anim" would address them.
     if loop == false then
-        Anim.play_once(self.boss_data.anim_url, animation_name)
+        Anim.play_once(self.boss_data.anim_url, animation_name, rate and { playback_rate = rate })
+    elseif loop == "hold" then
+        if state_data and state_data.transition then
+            state_data.transition_clip = animation_name
+        end
+        Anim.set_state(self.boss_data.anim_url, animation_name, { force = true, loop = false, state_managed = true })
     else
         Anim.set_state(self.boss_data.anim_url, animation_name, { force = true, loop = loop ~= false })
     end
@@ -1006,23 +1033,22 @@ end
 
 --- Called when boss is defeated
 on_defeat = function(self)
+    require("mvtk.bosses.boss_clips").hold(self, false)
     require("mvtk.bosses.attack_runtime").cancel(self, "defeat")
     if self._defeat_started then
         return
     end
     self._defeat_started = true
-    self._intro_state = nil
+    self._contact = nil
+    self._intro_completion = nil
 
     print(string.format("[BOSS] %s defeated!", self.config.name))
 
-    -- Play death animation through the shared boss animation contract.
-    self:play_animation(BossAnimations.resolve_or_key(self, "death"), false)
-
     -- Disable collision so boss can't hurt player after defeat
+    if self.boss_data.hurtbox_id then require("mvtk.bosses.boss_hurtbox").disable(self.boss_data) end
     Util.post_component_enabled("#collision", false)
 
-    -- Failsafe cleanup if animation_done never fires. Per-boss overrides on
-    -- self.config win; otherwise fall back to the global boss_defaults value.
+    -- Remove the actor on the cleanup timer, independent of the animation.
     local cleanup_delay = Defaults.defeat_cleanup_delay or 1.2
     if self.config then
         cleanup_delay = self.config.death_cleanup_delay
@@ -1031,7 +1057,7 @@ on_defeat = function(self)
             or cleanup_delay
     end
     require("mvtk.core.pause").delay(cleanup_delay, function()
-        go.delete()
+        require("mvtk.bosses.boss_cues").after_defeat(self, function() go.delete() end)
     end)
 
     -- Handled by BossManager (rewards, unlocks, etc.)
@@ -1057,6 +1083,10 @@ local function sync_arena_phase(self, new_phase, started_at)
 end
 
 function late_update(self, dt)
+    if self.boss_data and self.boss_data.intro_active and not self.boss_data.defeated
+        and not require("mvtk.core.pause").get() then
+        self.state_machine:release_intro()
+    end
     if not self._arena_phase_requests then return end
     if self.boss_data.defeated then
         self._arena_phase_requests = nil

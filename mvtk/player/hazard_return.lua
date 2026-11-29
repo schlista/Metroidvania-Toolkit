@@ -37,25 +37,34 @@ local function repost(message)
     end
     msg.post(".", hash("take_damage"), payload)
 end
+-- A hero with bone feet is measured by his standing body (plan GF-C D-GC-1):
+-- the calibrated root-to-sole height, not the pose of his feet in mid-air or
+-- mid-stroke, and the span from soles to head bone.
 local function checked_target(self, position, room_id, facing, allow_water, position_kind)
     if not position or not room_id then return nil end
     local Safe = require "mvtk.player.safe_ground"
     local hw, hh = self.collider_half_width or 0, self.collider_half_height or 0
+    local Bounds = require "mvtk.player.collider_bounds"
+    local bottom, top
+    if Bounds.bone_feet(self._bone_physics) then bottom, top = Bounds.bottom(self), Bounds.standing_top(self) end
     local point_y = position.y
     if position_kind == "feet" then
-        position = require("mvtk.player.placement").origin(self, position, position_kind)
+        position = bottom and vmath.vector3(position.x, position.y - bottom, position.z or 0)
+            or require("mvtk.player.placement").origin(self, position, position_kind)
     end
-    if not Safe.is_safe(room_id, position.x, position.y, hw, hh, allow_water) then return nil end
+    if not Safe.is_safe(room_id, position.x, position.y, hw, hh, allow_water, bottom, top) then return nil end
     local Surface = require "mvtk.core.surface_classifier"
     local from = vmath.vector3(position.x, position.y + hh, position.z or 0)
-    local hit = physics.raycast(from, from - vmath.vector3(0, math.max(1, hh*3), 0),
+    local reach = bottom and math.max(1, 2*hh - bottom) or math.max(1, hh*3)
+    local hit = physics.raycast(from, from - vmath.vector3(0, reach, 0),
         {Surface.GROUPS.SOLID, Surface.GROUPS.WORLD})
     local target = vmath.vector3(position)
     if hit and hit.position then
-        local lift = position_kind == "feet" and (position.y - point_y) or hh - (self.foot_floor_adjust or 0)
+        local lift = position_kind == "feet" and (position.y - point_y)
+            or (bottom and -bottom) or hh - (self.foot_floor_adjust or 0)
         target.y = hit.position.y + lift
     end
-    if not Safe.is_safe(room_id, target.x, target.y, hw, hh, allow_water) then return nil end
+    if not Safe.is_safe(room_id, target.x, target.y, hw, hh, allow_water, bottom, top) then return nil end
     return {position=target, room_id=room_id, facing=facing}
 end
 local function target(self, room_id, lethal, locked)

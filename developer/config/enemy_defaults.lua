@@ -5,12 +5,20 @@
 -- (or a per-instance Tiled override) does not specify a value. Bosses have their
 -- own defaults in boss_defaults.lua.
 --
--- Distances are in pixels, except keys ending in _tiles: those count tiles of
--- the project's tile size (developer/config/tile_settings.lua, written by
--- Import Assets), so they keep working when the tile size changes.
+-- World distances and speeds here use pixels at 64 px tiles and are multiplied
+-- by World scale. Values you type on an Enemy in Tiled are already world pixels.
+-- Values ending in _tiles already use your imported tile size. Body clearances,
+-- guard offsets and recoil that pushes the player keep their own units.
 -- All times are in seconds.
 
 return {
+    -- 0 uses your imported tile height divided by the reference below.
+    -- Set a positive value to choose the multiplier in Game Settings or here.
+    world_scale = 0,
+    -- Tile height in pixels used to tune these values and enemy_types.lua.
+    -- Keep 64 for the shipped presets.
+    world_scale_reference_tile = 64,
+
     -- Enemy tuning inherits the archetype, then these defaults. Features must
     -- be enabled in Game Settings before either mode affects enemy shots.
     projectile_deflect = "destroy", -- none ignores cuts; destroy breaks shots; reflect returns them.
@@ -21,9 +29,9 @@ return {
     -- decide whether it seals the room and shows a bar; neither inherits here.
     champion = {
         health_mult = 3,          -- Positive health factor before difficulty scaling.
-        damage_mult = 1.5,        -- Positive contact damage factor.
+        damage_mult = 1.5,        -- Positive factor for all champion hits, including enrage and combat-death effects.
         scale_mult = 1.2,         -- Positive body/art scale, multiplied by Size and Elite.
-        engage_range = 0,         -- World pixels; 0 engages anywhere in the current room.
+        engage_range = 0,         -- Pixels at World scale 1; 0 engages anywhere in the current room.
         enrage_below = 0,         -- Health fraction [0,1]; 0 disables the extra attack.
         enrage_sfx = "",         -- Optional sound_bank.lua id; blank is silent.
     },
@@ -40,8 +48,8 @@ return {
     split_spacing_px = 24,          -- Horizontal distance in pixels between adjacent child centres.
     death_hazard_type = "spikes",  -- hazard_types.lua id; contact uses damage semantics.
     death_hazard_time = 3,          -- Positive unpaused seconds before the hazard disappears.
-    death_hazard_width = 64,        -- Hazard width in world pixels (not multiplied by enemy Size).
-    death_hazard_height = 32,       -- Hazard height in world pixels; the zone is centred on death.
+    death_hazard_width = 64,        -- Hazard width in pixels at World scale 1, independent of enemy Size.
+    death_hazard_height = 32,       -- Hazard height in pixels at World scale 1; centred on death.
 
     -- Surface crawling: instance Special movement values override the archetype,
     -- then these defaults. Probe depth is in tiles; speed and clearance are pixels.
@@ -100,7 +108,7 @@ return {
         interval = 5,                  -- Positive seconds after each attempt, successful or not.
         max_alive = 4,                 -- Living helpers owned by this summoner at once; 0 disables.
         max_total = 0,                 -- Successful spawns per life; 0 means unlimited.
-        radius = 48,                   -- Horizontal spawn radius in world pixels.
+        radius = 48,                   -- Horizontal spawn radius in pixels at World scale 1.
         telegraph_time = 0.5,          -- Seconds of charge before helpers appear; 0 skips waiting.
         despawn_with_summoner = true,   -- Remove helpers on defeat; false keeps them until room cleanup.
         drops = false,                 -- Helpers drop no loot unless true.

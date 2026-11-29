@@ -162,6 +162,10 @@ return {
   -- Pixel values below are world-size values at 1.00; the runtime multiplies
   -- body geometry and, when enabled below, movement by player_scale.
   player_scale = 1.00,
+  -- Share of standing hit height during an ordinary crouch with matching art.
+  -- 0.3 through 1.0 are valid. 1.0 keeps the full hit area, as does missing
+  -- crouch art. The floor, walls and every interaction use the original body.
+  crouch_hurtbox_height_share = 0.6,
   -- Player/combat pixel-unit generation used for automatic override migration;
   -- unitless version, safe 1 or 2 (2 means the normal Player Size is 1.00).
   units_version = 2,
@@ -196,6 +200,20 @@ return {
   -- Gameplay threshold for clearing the run gate near neutral. Controller
   -- hardware deadzone is configured once in game.project.
   walk_stop_deadzone = 0.20,
+  -- Degrees (0 to 44) either side of straight up, down, left and right inside
+  -- which a controller stick counts as that one direction. A stick held mostly
+  -- down still leans a little sideways, and one held toward a wall dips a
+  -- little; inside this angle that small part is dropped, so it does not walk
+  -- or turn the hero, push him off a wall or move him along it. The stick's
+  -- strength is kept, and diagonals beyond the angle stay diagonals. 22.5 is
+  -- the eight directions the air dash and aiming use; 0 keeps every stick value
+  -- as it is. Keys are never affected. The grapple swing always uses the whole
+  -- stick.
+  -- At 22.5 degrees each diagonal has 45 degrees of room. Near 44 degrees it
+  -- has only about 2 degrees, making diagonal jumps onto ladders, down-forward
+  -- inputs and diagonal air dashes harder to give. Use values above about 30
+  -- degrees for games that want four-way input.
+  stick_axis_snap_degrees = 22.5,
   air_accel_mult = 0.80,  -- Air control multiplier (1.0 = full control, 0.3 = floaty)
   -- Unitless air braking factor: higher sheds speed sooner, lower carries momentum longer. Player Size does not scale it.
   air_decel_mult = 1,
@@ -210,6 +228,14 @@ return {
     run_multiplier = 5.0,  -- Lower if the run clip already has a faster stride.
     min_rate = 0.3,       -- Slowest playback while accelerating/decelerating.
     max_rate = 6.0,        -- Fastest playback, including movement speed boosts.
+  },
+
+  -- LANDING ANIMATION AND DUST (sprite and Spine)
+  -- Times are in game seconds and independent of Player Size. Other actions can interrupt the pose.
+  landing_animation = {
+    land_time = 0.12,      -- Hold land against ground locomotion. 0 skips the clip.
+    wall_land_time = 0.18, -- Hold wall_land after wall contact. 0 skips the clip.
+    min_air_time = 0.08,   -- Time off the ground before a landing plays its clip and dust. 0 uses every touchdown.
   },
 
   -- FOOTSTEP SOUND CADENCE
@@ -278,14 +304,40 @@ return {
     ceiling_response = true,
   },
 
-  -- Spine bone names for the bundled BeardyBuck rig. Sprite mode ignores
-  -- this block; customize the values when importing a different Spine rig.
+  -- Bone physics for a Spine player. Customize these values for your rig.
   spine_physics = {
+    -- Body hurtbox in base pixels at Player Size 1.00. All three follow Player Size.
+    body_hurtbox = {
+      -- Half the width of the box. 0 keeps the standard 46.45 px half-width.
+      half_width = 0,
+      -- Half the height of the box. 0 keeps the standard 77.42 px half-height.
+      half_height = 0,
+      -- Move the centre up from the body bone. Use 0 to centre it on the bone.
+      offset_y = 0,
+    },
     bone_map = {
       body = "waist",
       foot_l = "foot_far",
       foot_r = "foot_near",
       head = "head",
+    },
+    -- Body height while sliding and in Compact Form, as a share (0.1 to 1) of
+    -- the standing height from the soles to the head bone. A standing hero
+    -- stops at a roof lower than his head; sliding or compact, he passes a roof
+    -- above his share of it, and a slide that ends under a lower roof slides on
+    -- until there is room to stand. 1 keeps the standing height. A share, so it
+    -- does not follow Player Size. Leave compact out to keep the sprite
+    -- player's compact share (compact_form.height_reduction_ratio).
+    posture = {
+      slide = 0.6,
+      -- Where his hands grip a ledge he hangs from, as a share (0.3 to 1.5) of
+      -- his standing height above his soles. 1, the default, is his head bone,
+      -- about where raised arms hold the hands; above 1 puts them over his head.
+      -- He catches a ledge when his hands reach its edge and hangs with them on
+      -- it, his body below, then pulls himself up until his soles stand on the
+      -- top. Pose the hang clip with the hands there. For ladders and hang bars
+      -- the hands are ladder_climb.hand_height_ratio and hang_offset_px below.
+      ledge_hands = 1.0,
     },
   },
 
@@ -298,6 +350,16 @@ return {
     hang_idle_animation = "hang", -- Movement animation while still on a hang bar; existing art by default.
     hang_move_animation = "hang", -- Movement animation while traversing a hang bar.
     mesh_animation = "", -- Blank keeps climb_up/down/idle; otherwise use this movement animation on meshes.
+    -- Where a ladder's climb_up and climb_down clips start. 0 starts them at
+    -- their first frame wherever the player is. Set clip_cycle_px to the world px
+    -- one cycle of those clips climbs (the rung pattern of your ladder art; Player
+    -- Size does not change it) to start each climb at the phase his height gives,
+    -- so hands and feet planted on the rungs land on them after every stop.
+    -- climb_down is taken to be climb_up played backwards. Ladders only.
+    clip_cycle_px = 0,
+    -- The player's height, in px within one cycle, at which climb_up is at its
+    -- first frame (his root's world y minus this, over clip_cycle_px, is the phase).
+    clip_phase_px = 0,
     hand_height_ratio = 2,
     -- Player origin below a hang bar's centre line, in base px; always follows
     -- Player Size (Game Settings > Advanced > Hang bar). Tune it to your hang
@@ -394,6 +456,12 @@ return {
     -- 0 = stay put on the wall. Set > 0 (px/s) for slow descent while clinging.
     stick_speed = 0,
     contact_grace = 0.12,
+    -- Your own clips while climbing up or down a wall with Wall Climb. Blank
+    -- keeps wall_cling and wall_slide, which play whatever the player does on a
+    -- wall. Each named clip loops; make it climb about climb_speed px a second so
+    -- planted hands and feet hold still on the wall.
+    climb_up_animation = "",
+    climb_down_animation = "",
     -- Wall jump without wall climb (wall slide). Only used when the player has
     -- the wall_jump ability but not wall_climb.
     wall_jump = {

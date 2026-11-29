@@ -651,19 +651,28 @@ end
 -- CHECKPOINT REGISTRATION HELPER
 -- ============================================================================
 
--- Register a module as a checkpoint save/load provider with standard boilerplate
--- id: String identifier for this provider (e.g., "flags", "bank", "inventory")
--- provider: Table with capture(), apply(data), defaults(), and optional version/order/mirror_key/description
---
--- Eliminates the repeated pattern of pcall(require, "mvtk.core.checkpoint") + register_provider
--- found in flags.lua, inventory.lua, bank.lua, fast_travel.lua, etc.
+-- Checkpoint requires util. Keep this edge out of Bob's literal graph.
+local CHECKPOINT_MODULE = "mvtk.core.checkpoint"
+local pending_checkpoint_providers = {}
+
 function Util.register_checkpoint_provider(id, provider)
-    local ok, Checkpoint = SafeRequire("mvtk.core.checkpoint", "mvtk.core.util.register_checkpoint_provider")
-    if not ok or not Checkpoint or not Checkpoint.register_provider then
+    local ok, Checkpoint = pcall(require, CHECKPOINT_MODULE)
+    if not ok then
+        -- The engine may not have registered checkpoint yet. Lua also refuses
+        -- this require while checkpoint's own chunk is still running.
+        pending_checkpoint_providers[#pending_checkpoint_providers + 1] = {id = id, provider = provider}
+        return true
+    end
+    if type(Checkpoint) ~= "table" or type(Checkpoint.register_provider) ~= "function" then
         return false
     end
-    Checkpoint.register_provider(id, provider)
-    return true
+    return Checkpoint.register_provider(id, provider) ~= false
+end
+
+function Util.take_pending_checkpoint_providers()
+    local pending = pending_checkpoint_providers
+    pending_checkpoint_providers = {}
+    return pending
 end
 
 -- ============================================================================

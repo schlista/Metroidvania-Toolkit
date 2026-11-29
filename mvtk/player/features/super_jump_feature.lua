@@ -75,12 +75,14 @@ function M.post_physics(self)
     state.hud = rising
 end
 
+-- The launch is one rise and plays once; the charge is held and loops,
+-- whatever the clips are called.
 function M.anim_state(self, animation)
     local state, cfg = self._host.features.super_jump, self._cfg.super_jump or {}
     if self._super_jump_rising and (animation == "jump" or animation == "fall") then
-        return cfg.launch_animation or "jump"
+        return cfg.launch_animation or "jump", false
     elseif (state.charge or 0) > 0 and (animation == "idle" or animation == "crouch" or animation == "crouch_idle") then
-        return cfg.charge_animation or "crouch_idle"
+        return cfg.charge_animation or "crouch_idle", true
     end
 end
 

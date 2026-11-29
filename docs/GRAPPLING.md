@@ -230,6 +230,52 @@ world camera range, and keep the rope sprite's local Z at zero so its bounds
 are not culled before the shader draws the line. The current 0.90 player Z
 and 0.02 rope offset put the rope at 0.92 inside the -1..1 camera range.
 
+The rope starts at the player's origin unless `player_actions.grapple` says
+where his hand is. `rope_hand_offset = { x, y }` is in base pixels at Player
+size 1.00 and follows Player size; `x` points the way the model faces and
+mirrors with it, `y` points up. A Spine player can name `rope_hand_bone`, the
+bone of the hand the grapple clip raises, and `rope_hand_bone_offset`, a point
+in that bone's own space (`x` along the bone, `y` across it, in the rig's
+pixels) such as the middle of the glove picture. The bone is read in
+`late_update` through `mvtk/animation/bone_collision.lua`; a name the rig lacks
+falls back to the offset, says so once in the log and is warned about by
+Prepare & Check (`rope_hand_bone_missing`, or `rope_hand_bone_not_spine` for a
+sprite player). A value in `player_settings.grapple` is read first. The hook's
+flight is drawn from the throw point moved by the hand's offset.
+
+Only the drawn line moves. Anchor, rope length, the rope check and the release
+still measure from the origin, so the drawn rope is shorter or longer than the
+swinging one by the hand's distance from the origin.
+
+The Spine model advances its clip and moves its bone objects in its own late
+update, after every script's `late_update` (extension-spine 4.9.3
+`comp_spine_model.cpp` `CompSpineModelLateUpdate`, component priority 350). The
+rope therefore has this frame's root but the previous frame's pose. In a steady
+swing that is under 2 px; while the grapple clip blends in after a catch the
+rope trails the hand for a few frames.
+
+`rope_aim_ik` lists Spine IK constraints of the arm that holds the rope. While
+the hook flies (its hit point) and while it holds (the anchor), `late_update`
+calls `spine.set_ik_target_position(url, constraint, world_position)` for each
+one. extension-spine 4.9.3 applies such a position once, in the model's next
+late update after the clip has posed the skeleton (`ApplyIKTargets`), so it wins
+over a clip that keys the same target, and stopping the calls gives the arm back
+to the clip. `spine.reset_ik_target` is not used: it removes only game-object
+targets and raises for a constraint that has none. A weight rises from 0 to 1
+over `rope_aim_ease_s` from the throw or the catch and falls back after a
+let-go, a lost rope or an impact; the target moves with it between the hook's
+point and a rest point straight ahead at the origin's height, the same distance
+away, where a grapple clip usually holds a reaching arm. An arm aimed up at the
+hook and a next clip's arm hanging down are half a turn apart, and the next
+clip's fading IK otherwise flips the arm across in one frame. Death, water, a
+climb or a room change give the arm back at once. While the player's attack runs
+(the attack executor's `self._attack`) no target is set, so an attack clip that
+keys these constraints poses the arm (a shot cast with the rope hand casts); the
+weight goes on and the aim returns when the attack ends. A name the rig lacks is skipped
+and said once in the log; Prepare & Check reads the rig's top-level `ik` list
+and warns `rope_aim_ik_missing`, or `rope_aim_ik_not_spine` for a sprite player.
+Only the picture changes: the swing's numbers are the same with the aim on.
+
 ## Grant the ability
 
 Enable Grapple in **Project ▸ Game Settings… ▸ Abilities** to start with it, or set

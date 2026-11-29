@@ -280,6 +280,7 @@ BossSetup.configure({
     coerce_bool = coerce_bool,
     Util = Util,
     post_play_cutscene = post_play_cutscene,
+    is_practising = function(identity) return require("mvtk.game.fight_session").is_practising(identity) end,
     main_log = function(...) main_log(...) end,
     parse_drop_table = parse_drop_table,
     merge_drop_tables = merge_drop_tables,
@@ -893,6 +894,10 @@ function update(self, dt)
     end
 end
 
+function late_update(self)
+    BossSetup.play_pending_opening(self)
+end
+
 local normalize_ability_id = Util.normalize_ability_id
 
 local function to_go_url(url_like)
@@ -1140,11 +1145,10 @@ function on_message(self, message_id, message, sender)
     elseif message_id == hash("pause_toggle") then
         GameManager.handle_pause_toggle()
     elseif message_id == hash("restart_game") then
-        GameManager.handle_restart()
-        if message.reason == "boss_practice" then
+        GameManager.handle_restart(function()
             -- Recompute marker state from the restored flags, not practice flags.
-            reset_boss_fights(self, "boss_practice")
-        end
+            reset_boss_fights(self, message and message.reason or "restart")
+        end)
     elseif message_id == hash("debug_minimap_unload") then
         main_log('[MAIN] Unloading original minimap resources...')
 

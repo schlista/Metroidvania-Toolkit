@@ -67,7 +67,9 @@ M.tabs = {
         { title = "Source and frames", fields = { "art_source", "art_mode", "art_frame_width", "art_frame_height",
             "art_animations", "art_mappings", "art_fps", "art_once", "art_required", "art_fallback" } },
         { title = "Size and body", fields = { "art_width", "art_height", "art_origin_x", "art_origin_y",
-            "art_body_width", "art_body_height" } },
+            "art_body_width", "art_body_height", "art_hurtbox_width", "art_hurtbox_height", "art_hurtbox_offset",
+            "art_crouch_hurtbox" } },
+        { title = "Landing", fields = { "landing_min_air_time" } },
     } },
     { title = "Abilities", sections = ability_sections() },
     { title = "Advanced", sections = {
@@ -100,7 +102,7 @@ M.tabs = {
         { title = "Projectiles", fields = { "cut_projectiles" } },
     } },
     { title = "Enemies and elements", sections = {
-        { title = "Enemies", fields = { "enemy_default_archetype", "enemy_cap_per_room", "enemy_ledge_behavior", "enemy_fall_gravity", "enemy_respawn_policy", "enemy_autosave_on_permanent_defeat" } },
+        { title = "Enemies", fields = { "enemy_default_archetype", "enemy_cap_per_room", "enemy_ledge_behavior", "enemy_fall_gravity", "enemy_world_scale", "enemy_respawn_policy", "enemy_autosave_on_permanent_defeat" } },
         { title = "Elements", fields = Model.element_fields },
         { title = "Status effects", fields = Model.status_effect_fields },
         { title = "Encounters", fields = {"encounter_wave_delay", "encounter_max_alive",
@@ -144,6 +146,8 @@ M.tabs = {
         { title = "Achievements", fields = { "achievements_enabled", "achievements_notify", "achievements_show_hidden_count" } },
         { title = "Quests", fields = { "quests_enabled", "quests_notify" } },
         { title = "Goals", fields = { "goals_enabled", "goals_hint_reveals_target" } },
+        { title = "Colour restoration", collapsible = true, fields = { "world_colors_enabled",
+            "world_colors_base_saturation", "world_colors_transition_time", "world_colors_danger_shapes_keep_color" } },
         { title = "Completion", fields = { "completion_enabled", "completion_show_on_ending", "completion_show_in_journal" } },
         { title = "Records", fields = { "records_statistics", "records_on_ending" } },
         { title = "Bestiary", fields = { "bestiary_enabled" } },
@@ -151,7 +155,7 @@ M.tabs = {
         { title = "Trials", fields = { "trial_countdown", "trial_restore_health", "trial_autosave" } },
         { title = "Countdowns", fields = { "countdown_autosave", "countdown_tenths_below" } },
         { title = "New Game+", fields = { "ng_plus_enabled", "ng_plus_enemy_health_mult", "ng_plus_damage_taken_mult",
-            "ng_plus_carry_level", "ng_plus_carry_equipment", "ng_plus_carry_currency" } },
+            "ng_plus_carry_level", "ng_plus_carry_equipment", "ng_plus_carry_currency", "ng_plus_carry_colors" } },
     } },
     { title = "Equipment", sections = {
         { title = "Weapons", fields = { "weapons_enabled", "weapons_quick_switch", "weapons_starting" } },
@@ -169,6 +173,7 @@ M.tabs = {
     { title = "Display", sections = {
         { title = "Screen shape", fields = { "display_view_mode", "display_player_choice",
             "display_min_aspect", "display_max_aspect", "display_bar_red", "display_bar_green", "display_bar_blue" } },
+        { title = "Frame rate limit", fields = { "display_frame_rate_default", "display_frame_rate_player_choice" } },
         { title = "Framing", fields = { "display_mask_outside_room", "display_hud_frame",
             "startup_cover_red", "startup_cover_green", "startup_cover_blue", "startup_cover_fade" } },
         { title = "Pixel scaling", fields = { "display_scale_rule" } },
@@ -182,7 +187,7 @@ M.tabs = {
     { title = "HUD and prompts", sections = {
         { title = "Layout", fields = { "hud_preset", "hud_scale", "hud_theme", "hud_health_anchor" } },
         { title = "Show on screen", fields = { "hud_health_bar", "hud_energy_bar", "hud_stamina_bar",
-            "hud_currency", "hud_currency_format", "hud_abilities", "hud_mode_label", "hud_quick_item", "hud_interact_hint", "hud_area_title", "hud_notices", "hud_status_chips", "hud_level_xp", "hud_weapon", "hud_powerups", "hud_goal", "hud_countdown", "hud_play_timer", "hud_trial" } },
+            "hud_currency", "hud_currency_format", "hud_abilities", "hud_mode_label", "hud_quick_item", "hud_interact_hint", "hud_area_title", "hud_notices", "hud_colors", "hud_oxygen", "hud_status_chips", "hud_level_xp", "hud_weapon", "hud_powerups", "hud_goal", "hud_countdown", "hud_play_timer", "hud_trial" } },
         { title = "Area titles", fields = { "area_titles", "area_title_seconds" } },
         { title = "Toasts and prompts", fields = { "toast_anchor", "toast_y", "toast_text_scale",
             "prompt_anchor", "prompt_x", "prompt_y", "prompt_opacity", "prompt_text_scale" } },

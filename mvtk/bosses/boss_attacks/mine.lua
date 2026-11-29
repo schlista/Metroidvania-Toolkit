@@ -4,6 +4,7 @@
 -- the aoe_effect_factory as the visual.
 -- @module boss_attacks.mine
 
+local AttackScale = require "mvtk.bosses.attack_scale"
 local C = require "mvtk.bosses.boss_attacks.common"
 local Telegraph = require "mvtk.bosses.boss_telegraph"
 
@@ -13,7 +14,7 @@ function M.execute(boss, pattern, instance)
     -- The mine outlives the planting attack.
     instance = C.instance(boss, pattern, instance):lasting()
     local mine = pattern.mine or {}
-    local radius = mine.radius or C.Defaults.default_mine_radius
+    local radius = mine.radius or AttackScale.attack_value(pattern, "default_mine_radius", C.Defaults.default_mine_radius)
     local damage = (mine.damage or pattern.damage or C.Defaults.default_mine_damage) * C.damage_mult(boss)
     local lifetime = mine.lifetime or C.Defaults.default_mine_lifetime
     local arm_delay = mine.arm_delay or 0.4
@@ -64,7 +65,7 @@ function M.execute(boss, pattern, instance)
         if not body then return end
         remove_visual()
         local kx, ky = C.radial_knockback(plant_pos, body,
-            mine.knockback or C.Defaults.default_aoe_knockback)
+            mine.knockback or AttackScale.attack_value(pattern, "default_aoe_knockback", C.Defaults.default_aoe_knockback))
         local payload = C.build_payload(boss, pattern, damage, kx, ky)
         C.post_damage(payload)
         C.print(string.format("[BOSS_ATTACKS] Mine triggered for %d damage", damage))

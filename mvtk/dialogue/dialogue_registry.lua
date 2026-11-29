@@ -110,14 +110,21 @@ function M.register_text(dialogue_id, text, speaker, meta)
     return M.register(dialogue_id, sequence, meta)
 end
 
-function M.clear_room(room_id)
+function M.unregister(dialogue_id, owner)
+    local meta = runtime_meta[dialogue_id]
+    if not meta or meta.live_owner ~= owner then return end
+    runtime_sequences[dialogue_id] = nil
+    runtime_meta[dialogue_id] = nil
+end
+
+function M.clear_room(room_id, preserve_live_owners)
     local key = trim(room_id)
     if not key then
         return
     end
 
     for dialogue_id, meta in pairs(runtime_meta) do
-        if type(meta) == "table" and meta.room_id == key then
+        if type(meta) == "table" and meta.room_id == key and not (preserve_live_owners and meta.live_owner) then
             runtime_sequences[dialogue_id] = nil
             runtime_meta[dialogue_id] = nil
         end

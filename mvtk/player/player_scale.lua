@@ -18,6 +18,9 @@ M.SCALED_KEYS = {
     always = {
         "collider_half_height",
         "collider_half_width",
+        "spine_physics.body_hurtbox.half_width",
+        "spine_physics.body_hurtbox.half_height",
+        "spine_physics.body_hurtbox.offset_y",
         "foot_floor_adjust",
         "head_margin",
         "corner_correction_px",

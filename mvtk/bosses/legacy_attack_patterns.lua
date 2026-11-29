@@ -1,5 +1,6 @@
 -- Translate compatibility names before the scheduler or an attack sees them.
 local M = {}
+local AttackScale = require "mvtk.bosses.attack_scale"
 local Patterns = require "mvtk.bosses.patterns.attack_patterns"
 local reported_positions = {}
 
@@ -29,8 +30,8 @@ local function zone(pattern, block, defaults, status, warn)
     local spike = status == nil
     local example = spike and Patterns.root_spike or Patterns.poison_cloud
     local tick = block.tick or example.zone.tick
-    local radius = block.radius or (block.count and math.max(48, block.count * 18))
-        or defaults.default_aoe_radius or 150
+    local radius = block.radius or AttackScale.hazard_radius(pattern, block.count)
+        or AttackScale.attack_value(pattern, "default_aoe_radius", defaults.default_aoe_radius or 150)
     local amount = block.damage_per_second and block.damage_per_second * tick
     local width, height = block.width, block.height
     pattern.zone = {
@@ -40,7 +41,8 @@ local function zone(pattern, block, defaults, status, warn)
         delay = block.delay or 0,
         duration = block.active_duration or block.lifetime or example.zone.duration,
         tick = tick, damage = block.damage or amount or pattern.damage or defaults.default_aoe_damage or 3,
-        status = status, knockback = block.knockback or pattern.knockback or defaults.default_aoe_knockback,
+        status = status, knockback = block.knockback or pattern.knockback or
+            AttackScale.attack_value(pattern, "default_aoe_knockback", defaults.default_aoe_knockback),
     }
     if spike then
         if pattern.persist == nil then pattern.persist = false end
@@ -69,7 +71,7 @@ local SPECIAL = {
     end,
     blade_storm = function(pattern, block, defaults)
         pattern.damage = damage(pattern, block, defaults.default_aoe_damage)
-        local speed = block.speed or 300
+        local speed = block.speed or AttackScale.attack_value(pattern, "legacy_blade_storm_speed", 300)
         local reach = block.radius or block.width or block.height
         pattern.ring = {count = block.count or block.projectile_count, speed = speed,
             lifetime = block.lifetime or (reach and reach / speed), knockback = block.knockback}
@@ -78,7 +80,7 @@ local SPECIAL = {
     end,
     explosion = function(pattern, block, defaults)
         pattern.damage = damage(pattern, block, defaults.default_aoe_damage)
-        pattern.aoe = {radius = block.radius or block.width or block.height or 100,
+        pattern.aoe = {radius = block.radius or block.width or block.height or AttackScale.attack_value(pattern, "legacy_explosion_radius", 100),
             delay = block.delay or 0.8, knockback = block.knockback or pattern.knockback,
             target = "boss"}
         return "aoe"

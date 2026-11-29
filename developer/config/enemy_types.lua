@@ -28,6 +28,8 @@
 -- default_archetype for art without a matching preset. Duplicate a commented
 -- entry, rename it, and tune its fields for a custom archetype.
 --
+-- Distances and speeds use pixels at 64 px tiles, multiplied by World scale
+-- in Game Settings or enemy_defaults.lua. Placed Tiled values use world pixels.
 -- Tuning ranges (the slime entry below is the baseline archetype):
 --   respawn            optional always, room_reload, save or never; an instance's
 --                      On defeat > Respawn wins. Omit to use enemy_defaults.

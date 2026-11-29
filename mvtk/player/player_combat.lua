@@ -4,10 +4,12 @@
 local SpineVisual = require "mvtk.player.spine_visual"
 local PlayerStats = require "mvtk.player.player_stats"
 local Timers = require "mvtk.player.timers"
+local CombatInput = require "mvtk.player.combat_input"
 
 local PlayerElements = require "mvtk.combat.player_elements"
 
 local M = {}
+M.is_swimming = CombatInput.is_swimming
 
 local ACTIONS = {}
 local HITBOX_CONFIG = {}
@@ -39,6 +41,21 @@ end
 local movement_action_direction = function() return 1 end
 local resolve_movement_contact_config = function() return nil end
 
+-- An attack begun in a grapple swing, or in the carry after letting go of one, is aimed by
+-- the thumb (stick_intent.lua face_attack_in_swing; Codex's review of the movement fixes,
+-- finding 9). Only an attack that starts now: a request refused or queued behind a running
+-- attack gives the facing back.
+local function swing_attack_facing(self, input, executor)
+  local StickIntent = require "mvtk.player.stick_intent"
+  if not StickIntent.swing_faces_travel(self) or executor.is_active(self) then return nil end
+  return StickIntent.face_attack_in_swing(self, input)
+end
+local function swing_attack_started(self, executor, turned_from)
+  if turned_from ~= nil and not executor.is_active(self) then
+    self.facing, self._attack_facing = turned_from, nil
+  end
+end
+
 function M.configure(opts)
   opts = opts or {}
   ACTIONS = opts.ACTIONS or ACTIONS
@@ -66,6 +83,104 @@ function M.configure(opts)
   resolve_movement_contact_config = opts.resolve_movement_contact_config or resolve_movement_contact_config
 end
 
+local function clear_light_charge(self)
+  self._light_hold_t = 0
+  self._light_charge_t = nil
+  self._light_charge_release_t = nil
+end
+
+-- Check before capturing presses and again after movement can change the water state.
+-- A rejected press never reaches the retry buffer, even if the executor is busy.
+function M.filter_swim_attacks(self, input)
+  local swimming, config
+  if CombatInput.is_swimming(self) then
+    config = CombatConfig or require "mvtk.combat.config"
+    swimming = config.resolve_attack_set().swimming
+  end
+  if not swimming then
+    if self._swim_attack_set_active then
+      self._swim_attack_set_active = nil
+      self._light_buffer_count, self._heavy_buffer_count, self._ranged_buffer_count = 0, 0, 0
+      clear_light_charge(self)
+    end
+    return
+  end
+  self._swim_attack_set_active = true
+  if not swimming.charged then clear_light_charge(self) end
+  local light = input.light_down or (self._light_buffer_count or 0) > 0
+  local heavy = input.heavy_down or (self._heavy_buffer_count or 0) > 0
+  local ranged = input.ranged_down or (self._ranged_buffer_count or 0) > 0
+  if not (light or heavy or ranged) then return end
+
+  local ctx = CombatInput.attack_intent(self, input, config.get(), nil, nil, true)
+  if light and not config.resolve_attack_for_input("light", ctx) then
+    self._light_buffer_count = 0
+    input._swim_drop_light_press = true
+    -- A neutral hold can still start a separate charged release in a charged-only set.
+    if input.light_down and (not swimming.charged or ctx.want_up or ctx.want_down_strike) then
+      input.light_down = false
+      clear_light_charge(self)
+    end
+  end
+  if heavy and not config.resolve_attack_for_input("heavy", ctx) then
+    self._heavy_buffer_count, input.heavy_down = 0, false
+  end
+  if ranged and not config.resolve_attack_for_input("ranged", ctx) then
+    self._ranged_buffer_count, input.ranged_down = 0, false
+  end
+end
+
+-- The attack context of a charged release with this charge, or nil when the release would be refused
+-- before the executor sees it. process_charge_release and the charge-ready cue share it.
+local function charged_release_context(self, input, charge_t, ready, executor)
+  if charge_t == nil then return nil end
+  local CA = ACTIONS.charge_attack or {}
+  if not CA.enabled or not can_consume_ability("charge_attack") then return nil end
+  -- request(light) can queue a normal combo while busy; a charged release must
+  -- only start its actual variant, never queue/pay for that normal follow-up.
+  if executor.is_active(self) then return nil end
+  local config = CombatConfig or require "mvtk.combat.config"
+  local swimming = self._swim_attack_set_active
+  local ctx = CombatInput.attack_intent(self, input, config.get(), charge_t, ready, swimming)
+  if not ctx.want_charged then return nil end
+  local attack_set = config.resolve_attack_set()
+  local bucket = swimming and attack_set.swimming or attack_set.grounded or attack_set.default or {}
+  if not bucket.charged then return nil end
+  ctx.charge_release = swimming
+  return ctx
+end
+
+-- The charge-ready cue (plan row GC-31): once a hold, on the first held frame at which letting go would
+-- start the charged attack, play charge_attack.ready_sfx and flash the hero for ready_flash seconds.
+-- A charge is ready at the threshold; a cooldown, the air or another attack holds the cue back until a
+-- release would no longer be refused. Both settings off (the defaults) skip it entirely.
+local function cue_charge_ready(self, input)
+  local CA = ACTIONS.charge_attack or {}
+  local sfx, flash = CA.ready_sfx, tonumber(CA.ready_flash) or 0
+  if self._light_charge_cued or self._light_charge_t == nil then return end
+  if (sfx == nil or sfx == "") and flash <= 0 then return end
+  local ready
+  if self._physical_charge_reference == false then
+    ready = self._physical_charge_remaining == 0
+  elseif self._light_charge_t < (CA.threshold or 0.45) then
+    return
+  end
+  if ready == false then return end
+  local executor = AttackExecutor or require "mvtk.combat.attack_executor"
+  local ctx = charged_release_context(self, input, self._light_charge_t, ready, executor)
+  if not ctx then return end
+  local starts, ability = executor.can_start(self, "light", ctx)
+  if not starts or ability ~= "charge_attack" then return end
+  self._light_charge_cued = true
+  if sfx ~= nil and sfx ~= "" then play_sfx(sfx) end
+  if flash > 0 then
+    local c = CA.ready_flash_color or {}
+    pcall(msg.post, "#anim", hash("anim.flash"), {
+      color = vmath.vector4(c[1] or 1, c[2] or 1, c[3] or 1, c[4] or 1), duration = flash,
+    })
+  end
+end
+
 -- Keep the physical hold separate from the press buffer's legacy hold clock.
 -- A buffered charged attack consumes this hold too, so release cannot pay twice.
 function M.update_charge(self, dt, input)
@@ -79,7 +194,7 @@ function M.update_charge(self, dt, input)
   end
   local threshold = (ACTIONS.charge_attack or {}).threshold or 0.45
   if input.light_down then
-    self._light_charge_t = 0
+    self._light_charge_t, self._light_charge_cued = 0, nil
     self._physical_charge_reference = true
     Timers.start_combat_window(self, "_physical_charge_remaining", threshold)
   end
@@ -101,6 +216,7 @@ function M.update_charge(self, dt, input)
     if self._light_charge_t ~= nil then
       self._light_charge_t = self._light_charge_t + dt
       Timers.tick_combat_window(self, "_physical_charge_remaining", dt, scale)
+      cue_charge_ready(self, input)
     end
   elseif input.light_up then
     self._light_charge_release_t = self._light_charge_t
@@ -120,19 +236,9 @@ function M.process_charge_release(self, input, cancelled)
   local ready = self._light_charge_release_ready
   self._light_charge_release_t = nil -- A release is one attempt, never a buffered press.
   if cancelled then self._light_charge_t = nil; self._light_hold_t = 0; return end
-  if charge_t == nil then return end
-  local CA = ACTIONS.charge_attack or {}
-  if not CA.enabled or not can_consume_ability("charge_attack") then return end
   local executor = AttackExecutor or require "mvtk.combat.attack_executor"
-  -- request(light) can queue a normal combo while busy; a charged release must
-  -- only start its actual variant, never queue/pay for that normal follow-up.
-  if executor.is_active(self) then return end
-  local config = CombatConfig or require "mvtk.combat.config"
-  local ctx = require("mvtk.player.combat_input").attack_intent(self, input, config.get(), charge_t, ready)
-  if not ctx.want_charged then return end
-  local attack_set = config.resolve_attack_set()
-  local bucket = attack_set.grounded or attack_set.default or {}
-  if not bucket.charged then return end
+  local ctx = charged_release_context(self, input, charge_t, ready, executor)
+  if not ctx then return end
   local _, started_ability = executor.request(self, "light", ctx)
   if started_ability == "charge_attack" then
     consume_ability("charge_attack")
@@ -150,12 +256,24 @@ function M.process_melee_intents(self, input, interacted_this_frame, stunned)
     local ds_enabled = ds.enabled and can_consume_ability("down_strike")
     local CA = ACTIONS.charge_attack or {}
     local ca_enabled = CA.enabled and can_consume_ability("charge_attack")
-    local cfg = (CombatConfig or require("mvtk.combat.config")).get()
-    local ctx = require("mvtk.player.combat_input").attack_intent(self, input, cfg)
-    local wants_down_strike = ctx.want_down_strike and ds_enabled
-    local wants_charged = ctx.want_charged and ca_enabled
-    ctx.want_down_strike, ctx.want_charged = wants_down_strike, wants_charged
-    local requested, started_ability = AttackExecutor.request(self, "light", ctx)
+    local config = CombatConfig or require "mvtk.combat.config"
+    local cfg = config.get()
+    local turned_from = swing_attack_facing(self, input, AttackExecutor)
+    local swimming = self._swim_attack_set_active
+    local ctx = CombatInput.attack_intent(self, input, cfg, nil, nil, swimming)
+    local down_blocked
+    if swimming then
+      if ctx.want_down_strike and not ds_enabled then
+        local _, ability = config.resolve_attack_for_input("light", ctx)
+        down_blocked = ability == "down_strike"
+      end
+    else
+      ctx.want_down_strike = ctx.want_down_strike and ds_enabled
+      ctx.want_charged = ctx.want_charged and ca_enabled
+    end
+    local requested, started_ability
+    if not down_blocked then requested, started_ability = AttackExecutor.request(self, "light", ctx) end
+    swing_attack_started(self, AttackExecutor, turned_from)
     if requested then
       self._light_buffer_count = (self._light_buffer_count or 1) - 1  -- Consume one queued press
       self._light_hold_t = 0
@@ -176,8 +294,10 @@ function M.process_melee_intents(self, input, interacted_this_frame, stunned)
   local want_heavy = (self._heavy_buffer_count or 0) > 0
   if want_heavy and not interacted_this_frame and not stunned then
     local cfg = (CombatConfig or require("mvtk.combat.config")).get()
-    local ctx = require("mvtk.player.combat_input").attack_intent(self, input, cfg)
+    local turned_from = swing_attack_facing(self, input, AttackExecutor)
+    local ctx = CombatInput.attack_intent(self, input, cfg)
     local requested = AttackExecutor.request(self, "heavy", ctx)
+    swing_attack_started(self, AttackExecutor, turned_from)
     if requested then
       self._heavy_buffer_count = (self._heavy_buffer_count or 1) - 1
       pcall(msg.post, msg.url("main:/mode_hud#mode_hud"), hash("hud_cooldown"), { action = "heavy" })
@@ -188,6 +308,9 @@ end
 function M.process_ranged_intent(self, input, stunned)
   local AttackExecutor = AttackExecutor or require "mvtk.combat.attack_executor"
   local stance = self._host and self._host.features.aim_stance
+  if stance and (stance.active or stance.released) and self._swim_attack_set_active then
+    require("mvtk.player.features.aim_stance_feature").reset(self)
+  end
   if stance and (stance.active or stance.released) then
     -- Physics can leave the ground or attach to a climb after pre_physics.
     local cfg = (CombatConfig or require("mvtk.combat.config")).get()
@@ -206,10 +329,13 @@ function M.process_ranged_intent(self, input, stunned)
     -- Release-frame movement can turn the player after the stance hook. Neutral
     -- and facing-only shots must retain the held pose just like directional aim.
     if stance and stance.released then self.facing = stance.facing or self.facing end
-    local ctx = require("mvtk.player.combat_input").attack_intent(self,
-      stance and stance.released and { move_x = stance.x, move_y = stance.y } or input, cfg)
+    local turned_from = swing_attack_facing(self, input, AttackExecutor)
+    local ctx = CombatInput.attack_intent(self,
+      stance and stance.released and { move_x = stance.x, move_y = stance.y } or input,
+      cfg, nil, nil, self._swim_attack_set_active)
     ctx.aim = { x = ctx.aim_x, y = ctx.aim_y, mode = (cfg.aim or {}).mode }
     local requested = AttackExecutor.request(self, "ranged", ctx)
+    swing_attack_started(self, AttackExecutor, turned_from)
     if requested then
       consume_ability("ranged_attack")
       self._ranged_buffer_count = (self._ranged_buffer_count or 1) - 1
@@ -317,11 +443,17 @@ function M.spawn_movement_contact_hitbox(self, action_name, state_duration, over
   lifetime = math.max(0.05, lifetime or 0.05)
 
   local offset_y = cfg.offset_y or 0
+  -- A hero with bone physics stands on his foot bones and ends at his head bone; his
+  -- movement collider is a small box at the waist, so measure from the bones instead.
+  local bones = self._bone_physics
+  if not (bones and bones.use_bone_feet) then bones = nil end
   if cfg.anchor == "feet" then
     -- Measured from the feet, so a slam reaches the floor at any body size.
-    offset_y = offset_y - (tonumber(self.collider_half_height) or 0) + (tonumber(self.foot_floor_adjust) or 0)
+    local stand = bones and tonumber(bones.ground_bone_offset)
+    offset_y = offset_y - (stand or tonumber(self.collider_half_height) or 0) + (tonumber(self.foot_floor_adjust) or 0)
   elseif cfg.anchor == "head" then
-    offset_y = offset_y + (tonumber(self.collider_half_height) or 0)
+    local top = bones and tonumber(bones.head_offset)
+    offset_y = offset_y + (top or tonumber(self.collider_half_height) or 0)
   end
   local offset = vmath.vector3((cfg.offset_x or 0) * dir, offset_y, 0)
   local p = go.get_position() + offset
@@ -535,7 +667,7 @@ function M.do_parry(self)
     player_log('[PLAYER] Parry disabled by combat feature settings')
     return
   end
-  if ParrySystem.start_parry() then
+  if ParrySystem.start_parry(CombatInput.is_swimming(self)) then
     local cfg = CombatConfig.get().parry or {}
     if cfg.animation then
       if self._anim_is_spine then

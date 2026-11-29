@@ -4,9 +4,12 @@ local Pause = require "mvtk.core.pause"
 local C = require "mvtk.core.constants"
 local Util = require "mvtk.core.util"
 local DamagePayload = require "mvtk.combat.damage_payload"
+local OutgoingDamage = require "mvtk.combat.outgoing_damage"
 local CombatFeedback = require "mvtk.combat.combat_feedback"
 local SurfaceClassifier = require "mvtk.core.surface_classifier"
 local AttackTells = require "mvtk.combat.attack_tells"
+local RaySegment = require "mvtk.core.ray_segment"
+local CrouchCover = require "mvtk.player.crouch_cover"
 
 go.property("speed", 1200.0)
 go.property("dir", 1.0)
@@ -33,6 +36,7 @@ go.property("origin_y", 0.0)
 go.property("probe_origin", false)      -- sweep origin->spawn too, so a shot fired into a wall the shooter touches dies at once
 go.property("deflect", "none") -- none, destroy or reflect; player shots keep none.
 go.property("reflect_damage_mult", 1.0)
+go.property("enemy_damage_factor", 1.0)
 go.property("player_owned", false) -- the player shot prefab sets true; the live shot cap recycles enemy shots first
 
 local function apply_visual(self)
@@ -92,7 +96,7 @@ local step
 -- so a raycast is what stops the shot. Returns the closest hit or nil.
 local function terrain_hit(from, to)
   if not (physics and physics.raycast) then return nil end
-  if from.x == to.x and from.y == to.y then return nil end
+  if RaySegment.is_near_zero(from, to) then return nil end
   local ok, hit = pcall(physics.raycast, from, to, BLOCKING_GROUPS)
   if ok then return hit end
   return nil
@@ -118,7 +122,10 @@ function init(self)
   end
   -- Over the live cap, the oldest enemy shot (or, with none left, the oldest
   -- player shot) makes room. Nothing is recycled while a boss arena is locked.
-  local victims = SpawnBudget.enter("projectile", go.get_id(), self.player_owned and PLAYER_OWNER or nil)
+  local opts = self.player_owned and PLAYER_OWNER
+    or (self.source_attack == "enemy_projectile" and {source = self.source_actor} or nil)
+  self._attack_id = go.get_id()
+  local victims = SpawnBudget.enter("projectile", self._attack_id, opts)
   if victims then
     for i = 1, #victims do pcall(go.delete, victims[i]) end
   end
@@ -186,6 +193,7 @@ step = function(self, dt)
 end
 
 function update(self, dt)
+  if SpawnBudget.attack_retired(self._attack_id) then return end
   if Pause and Pause.get and Pause.get() then return end
   local game_dt = self.player_owned and dt or dt * (Pause.dt_scale and Pause.dt_scale() or 1)
   if game_dt > 0 and self._held_impact ~= nil then
@@ -200,11 +208,14 @@ end
 function hit(self, other)
   -- Deletion is deferred until frame end; consume before any message can re-enter.
   if self._spent then return end
+  local holds = require "mvtk.world.presence_hold"
+  if holds.is_path_held(other) then return end
+  if self.source_actor and holds.is_held(self.source_actor) then return despawn(self) end
   self._spent = true
   -- Send to the game object id directly so any script component id can handle
   -- damage (e.g. "#enemy", "#script", etc).
   local target = other
-  local dmg = self.damage or 1
+  local dmg = OutgoingDamage.scale(self.damage or 1, self.enemy_damage_factor)
   local dir = self._knock_dir or (self.dir or 1)
   local payload = DamagePayload.build({
     amount = dmg,
@@ -225,6 +236,9 @@ function hit(self, other)
     projectile_visual = self.projectile_visual,
     reflect_damage_mult = self.reflect_damage_mult,
   })
+  if payload.reflectable and self.enemy_damage_factor and self.enemy_damage_factor ~= 1 then
+    payload.reflect_base_damage = self.damage or 1
+  end
   if self.attack_type_id then
     payload.attack_type = self.attack_type_id
   end
@@ -239,11 +253,25 @@ function final(self)
   SpawnBudget.leave("projectile", go.get_id())
 end
 
+function late_update(self, dt)
+  if not self._covered_targets or self._spent or self._held_impact ~= nil
+    or SpawnBudget.attack_retired(self._attack_id) or Pause.get()
+    or (Pause.is_hitstopped and Pause.is_hitstopped()) then return end
+  CrouchCover.retry_triggers(self, "#co", hit)
+end
+
 function on_message(self, message_id, message, sender)
+  if SpawnBudget.attack_retired(self._attack_id) then return end
   if not self.player_owned and (self._spent or self._held_impact ~= nil) then return end
-  local target = message_id == hash("trigger_response") and message.enter and message.other_id
+  local trigger = message_id == hash("trigger_response")
+  if trigger and not message.enter then CrouchCover.end_trigger(self, message.other_id) end
+  local target = trigger and message.enter and message.other_id
   local blocked = message_id == hash("contact_point_response")
   if not target and not blocked then return end
+  if target and require("mvtk.world.presence_hold").is_path_held(target) then return end
+  if target and not self.player_owned and (message.other_group or message.group) == hash("player")
+    and CrouchCover.defer_trigger(self, target, "#co") then return end
+  if target then CrouchCover.end_trigger(self, target) end
   if not self.player_owned and (Pause.get() or Pause.is_hitstopped and Pause.is_hitstopped()) then
     -- The engine can deliver the contact after a menu or freeze begins.
     -- Keep the first impact so a one-shot trigger is paid on resume.

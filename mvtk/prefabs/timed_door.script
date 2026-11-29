@@ -8,6 +8,7 @@ local Flags = require "mvtk.core.flags"
 local SwitchState = require "mvtk.world.switch_state"
 local Timers = require "mvtk.player.timers"
 local Pause = require "mvtk.core.pause"
+local Presentation = require "mvtk.tiled.object_presentation"
 local ok_debug, Debug = pcall(require, "developer.config.debug_config")
 if not ok_debug or type(Debug) ~= "table" then
     Debug = { global = {}, rooms = {} }
@@ -48,6 +49,7 @@ local function resolve_message_id(value, fallback)
 end
 
 go.property("door_id", "")
+go.property("presence_managed", false)
 go.property("stays_open", false)
 go.property("open_duration", 2.5)
 go.property("starts_open", false)
@@ -61,30 +63,52 @@ go.property("hide_when_open", true)
 go.property("room_id", "")
 go.property("show_sprite", true) -- false when the Tiled layer owns the visible art
 
-local function set_collision_enabled(on)
+local function set_collision_enabled(self, on)
+    if on and self._live_door then
+        self._awaiting_solid = self._solid_hidden or not require("mvtk.world.presence_solid").enable_if_clear("#co")
+        return
+    end
+    self._awaiting_solid = nil
     local url = msg.url(nil, go.get_id(), hash("co"))
     -- Recorded so a room hide/show cannot re-enable an open door's collision.
     pcall(Util.post_component_enabled, url, on)
 end
 
 local function set_sprite_enabled(self, on)
-    require("mvtk.tiled.object_presentation").visible(on)
+    Presentation.visible(on)
     local url = msg.url(nil, go.get_id(), hash("sprite"))
     Util.set_component_enabled(url, on and self.show_sprite)
 end
 
 local close_after
+local PARTS = {} -- Collision and visuals are enabled from the door state, never blindly.
 
-local function open(self, reason, persist)
-    local hold_open = persist == true or self.stays_open or reason == "restore"
-    if hold_open and self._close_timer then
+local function held(self)
+    return self._presence_held
+end
+
+local function stop_timer(self)
+    if self._close_timer then
         Timers.cancel_native(self, self._close_timer)
         self._close_timer = nil
     end
-    if self.stays_open then
-        SwitchState.write_own(Flags, self.stays_open_key, true)
-        SwitchState.write_channel(Flags, self.door_id_key, true, self.msg_on_text)
+end
+
+local function persist_open(self)
+    SwitchState.write_own(Flags, self.stays_open_key, true)
+    SwitchState.write_channel(Flags, self.door_id_key, true, self.msg_on_text)
+end
+
+local function open(self, reason, persist)
+    local hold_open = persist == true or self.stays_open or reason == "restore"
+    if self._door_initial or held(self) then
+        self.is_open = true
+        self._resume_timer = not hold_open and self.auto_close or nil
+        self._save_open = self.stays_open or nil
+        return
     end
+    if hold_open then stop_timer(self) end
+    if self.stays_open then persist_open(self) end
     if self.is_open then
         if not hold_open and self.auto_close and (tonumber(self.open_duration) or 0) > 0 then
             close_after(self, tonumber(self.open_duration) or 0)
@@ -95,13 +119,13 @@ local function open(self, reason, persist)
     end
     self.is_open = true
     if reason == "init" or reason == "restore" then
-        require("mvtk.tiled.object_presentation").restore("opened")
+        Presentation.restore("opened")
     else
-        require("mvtk.tiled.object_presentation").emit("opened", "opened")
+        Presentation.emit("opened", "opened")
     end
     door_log(string.format("open: id=%s reason=%s auto_close=%s duration=%.2f",
         tostring(self.door_id_key), tostring(reason), tostring(self.auto_close), tonumber(self.open_duration) or 0))
-    set_collision_enabled(false)
+    set_collision_enabled(self, false)
     if self.hide_when_open then
         set_sprite_enabled(self, false)
     end
@@ -117,14 +141,15 @@ end
 local function close(self, reason)
     if not self.is_open or self.stays_open then return end
     self.is_open = false
-    require("mvtk.tiled.object_presentation").restore("closed")
+    if self._door_initial or held(self) then
+        self._resume_timer, self.last_lever_sender = nil, nil
+        return
+    end
+    Presentation.restore("closed")
     door_log(string.format("close: id=%s reason=%s close_on_release=%s",
         tostring(self.door_id_key), tostring(reason), tostring(self.close_on_release)))
-    if self._close_timer then
-        Timers.cancel_native(self, self._close_timer)
-        self._close_timer = nil
-    end
-    set_collision_enabled(true)
+    stop_timer(self)
+    set_collision_enabled(self, true)
     if self.hide_when_open then
         set_sprite_enabled(self, true)
     end
@@ -148,13 +173,11 @@ local function close(self, reason)
 end
 
 close_after = function(self, duration)
-    if self._close_timer then
-        Timers.cancel_native(self, self._close_timer)
-        self._close_timer = nil
-    end
+    stop_timer(self)
     if duration <= 0 then return end
     self._close_timer = Timers.schedule_native(self, duration, function()
         self._close_timer = nil
+        if held(self) then self._resume_timer = true; return end
         close(self, "timer")
     end)
 end
@@ -174,7 +197,7 @@ local function apply_signal(self, message_id, message, opts)
         -- Toggle levers explicitly close; plates follow close_on_release.
         local lever_off = message and message.lever_id ~= nil and message.state == "off"
         if opts.restore then
-            require("mvtk.tiled.object_presentation").restore("closed")
+            if not self._door_initial and not held(self) then Presentation.restore("closed") end
             close(self, reason)
         elseif self.close_on_release or lever_off then
             close(self, reason)
@@ -188,6 +211,63 @@ local function apply_signal(self, message_id, message, opts)
     end
     return true
 end
+
+local function saved_signal(self, on, text)
+    return text ~= "" and hash(text) or (on and self.msg_on or self.msg_off)
+end
+
+local function replay_signal(self, on, text)
+    return apply_signal(self, saved_signal(self, on, text),
+        {persist = true, state = on and "on" or "off"}, {restore = true})
+end
+
+local function channel_value(self)
+    local state = SwitchState.read_channel(Flags, self.door_id_key)
+    if state then return (state.on and "on|" or "off|") .. state.message, state end
+end
+
+local function restore(self)
+    self._door_initial = nil
+    if self.stays_open and SwitchState.read_own(Flags, self.stays_open_key) == true then
+        self.is_open, self._resume_timer, self._save_open = true, nil, nil
+    end
+    if self._save_open then
+        self._save_open = nil
+        persist_open(self)
+    end
+    Presentation.restore(self.is_open and "opened" or "closed")
+    set_collision_enabled(self, not self.is_open)
+    set_sprite_enabled(self, not self.is_open or not self.hide_when_open)
+    if self._resume_timer then
+        self._resume_timer = nil
+        close_after(self, self.open_duration)
+    end
+end
+
+local HOLD = {
+    hold = function(self)
+        if not self._observed_channel then
+            self._held_channel = channel_value(self)
+            self._observed_channel = true
+        end
+        if self._close_timer then self._resume_timer = true end
+        stop_timer(self)
+        set_collision_enabled(self, false)
+        Util.set_component_enabled("#sprite", false)
+    end,
+    release = function(self)
+        local value, state = channel_value(self)
+        -- A live signal is already reflected in is_open. Also reconcile a
+        -- saved write that reached Flags without an accompanying live message.
+        if state and value ~= self._held_channel then
+            self._door_initial = true
+            replay_signal(self, state.on, state.message)
+        end
+        self._held_channel, self._observed_channel = nil, nil
+        self._live_door = true
+        restore(self)
+    end,
+}
 
 function init(self)
     self.door_id_key = PU.resolve_id(self.door_id) or tostring(go.get_id())
@@ -210,36 +290,51 @@ function init(self)
         tostring(self.door_id_key), tostring(self.auto_close), tostring(self.close_on_release),
         tostring(self.starts_open), tonumber(self.open_duration) or 0))
 
+    self._door_initial = self.presence_managed or nil
+    if self.presence_managed then require("mvtk.world.presence_hold").adopt(self, PARTS, HOLD) end
     if self.stays_open and SwitchState.read_own(Flags, self.stays_open_key) == true then
         open(self, "restore", true)
         return
     end
     local restored = false
     SwitchState.replay(Flags, self.door_id_key, function(on, text)
-        local signal = text ~= "" and hash(text) or (on and self.msg_on or self.msg_off)
-        restored = apply_signal(self, signal, {persist = true, state = on and "on" or "off"}, {restore = true})
+        restored = replay_signal(self, on, text)
     end)
     if restored then return end
     if self.starts_open then
         open(self, "init")
-    else
-        require("mvtk.tiled.object_presentation").restore("closed")
-        close(self, "init")
+    elseif not self._door_initial and not held(self) then
+        Presentation.restore("closed")
     end
 end
 
 function final(self)
     TriggerBus.unregister(self.door_id_key, msg.url())
-    if self._close_timer then
-        Timers.cancel_native(self, self._close_timer)
-        self._close_timer = nil
-    end
+    stop_timer(self)
 end
 
 function update(self, dt)
+    if held(self) or (self._close_timer and require("mvtk.world.presence_hold").is_held(".")) then return end
+    if self._awaiting_solid and not self._solid_hidden then set_collision_enabled(self, true) end
+    if self._door_initial and not self._solid_hidden then restore(self) end
     if self._close_timer then Timers.tick_native(self, dt, Timers.world_scale(dt, Pause)) end
 end
 
 function on_message(self, message_id, message, sender)
-    apply_signal(self, message_id, message, {sender = sender})
+    if message_id == hash("disable") then self._solid_hidden = true; return end
+    if message_id == hash("enable") then self._solid_hidden = nil; return end
+    local Hold = require "mvtk.world.presence_hold"
+    if message_id == Hold.MSG then
+        Hold.on_message(self, message_id, message, PARTS, HOLD)
+        return
+    end
+    if not held(self) then Hold.adopt(self, PARTS, HOLD) end
+    -- This receiver remains subscribed while held. Apply signals to dormant
+    -- logical state only, with no collision, feedback, saves or timers.
+    local value, state
+    if held(self) then value, state = channel_value(self) end
+    local replay = state and message and message.persist and message_id == saved_signal(self, state.on, state.message)
+    if apply_signal(self, message_id, message, {sender = sender, restore = replay}) and replay then
+        self._held_channel = value
+    end
 end

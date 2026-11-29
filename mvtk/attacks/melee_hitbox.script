@@ -11,6 +11,7 @@ local DebugDraw = require "mvtk.debug.debug_draw"
 local SwingRegistry = require "mvtk.combat.swing_registry"
 local ActiveHitboxes = require "mvtk.combat.active_hitboxes"
 local Timers = require "mvtk.player.timers"
+local CrouchCover = require "mvtk.player.crouch_cover"
 
 -- Tunables
 go.property("lifetime", 0.14)
@@ -52,12 +53,32 @@ local function to_go_target(url_or_id)
   return url_or_id
 end
 
+local SpawnBudget = require "mvtk.core.spawn_budget"
 local ENEMY_GROUP = hash("enemy")
 local BREAKABLE_GROUP = hash("breakable")
 
 local hash_to_string = Util.hash_text
 
+-- A box hitbox spawns at unit scale and takes its typed full width and height
+-- here: the engine supports uniform scale only and would shrink a box scaled
+-- differently on each axis to its smaller side. Resizing must happen at unit
+-- scale; a later scale change rebuilds the shape from the prefab.
+local BASE_BOX_W, BASE_BOX_H = 120, 100
+local function apply_box_size(self)
+  if self.debug_shape == "circle" then return end
+  local w, h = tonumber(self.debug_w) or BASE_BOX_W, tonumber(self.debug_h) or BASE_BOX_H
+  if (w == BASE_BOX_W and h == BASE_BOX_H) or w <= 0 or h <= 0 then return end
+  local ok, err = pcall(physics.set_shape, "#co", "box", {
+    type = physics.SHAPE_TYPE_BOX,
+    dimensions = v3(w, h, 20),
+  })
+  if not ok then print("[ATTACK] Could not size a melee hitbox: " .. tostring(err)) end
+end
+
 function init(self)
+  self._attack_id = go.get_id()
+  SpawnBudget.enter("runtime_attack", self._attack_id)
+  apply_box_size(self)
   self.t = self.lifetime or 0.14
   self.follow_bone = nil
   self.follow_spine_url = nil
@@ -89,6 +110,7 @@ function init(self)
 end
 
 function update(self, dt)
+  if SpawnBudget.attack_retired(self._attack_id) then return end
   if Pause and Pause.get and Pause.get() then return end
   -- If configured to follow a spine bone, update position each frame
   if self.follow_bone and self.follow_spine_url then
@@ -130,11 +152,77 @@ function update(self, dt)
 end
 
 function final(self)
+  SpawnBudget.leave("runtime_attack", self._attack_id)
   if self.cuts_projectiles then ActiveHitboxes.remove(go.get_id()) end
   if self.swing_id_str and self.swing_id_str ~= "" then SwingRegistry.release(self.swing_id_str) end
 end
 
+local function hit_target(self, other_id, other_group, message, sender)
+  if other_group == ENEMY_GROUP and not self.hit_enemy then return end
+  if other_group == BREAKABLE_GROUP and not self.hit_breakable then return end
+  if (other_group == ENEMY_GROUP or other_group == BREAKABLE_GROUP)
+    and require("mvtk.world.presence_hold").is_path_held(other_id) then return end
+  -- Prevent the same target from being hit twice by this swing
+  local target_key = tostring(other_id)
+  if self._hit_targets[target_key] then return end
+  -- Cross-hitbox dedup: if another hitbox in the same swing already hit
+  -- this target, swallow the hit. Skipped when swing_id_str is empty
+  -- (enemy / boss paths); they keep current per-instance behavior.
+  if self.swing_id_str ~= "" and SwingRegistry.has_hit(self.swing_id_str, target_key) then
+    self._hit_targets[target_key] = true
+    return
+  end
+  self._hit_targets[target_key] = true
+  if self.swing_id_str ~= "" then
+    SwingRegistry.mark_hit(self.swing_id_str, target_key)
+  end
+  if Debug.global.enable or Debug.combat.melee then
+    print(string.format("[MELEE_HITBOX] hit -> %s group=%s other_group=%s", tostring(other_id), tostring(message.group), tostring(message.other_group)))
+  end
+  -- Send to the game object id directly. Some generated prefabs use
+  -- script ids like "#enemy" instead of "#script".
+  local target = to_go_target(other_id)
+  -- Send a damage message to the other GO
+  local dmg = self.damage or 1
+  local kb  = self.knockback or 0
+  local dir = (self.dir or 1)
+  local payload = DamagePayload.build({
+    amount = dmg,
+    status_id = self.status_id,
+    status_chance = self.status_chance,
+    damage_type = self.damage_type ~= "" and self.damage_type or "slash",
+    kx = (self.kx ~= 0) and self.kx or (kb * dir),
+    ky = self.ky or 0,
+    stun_t = self.stun_t or 0.10,
+    parryable = self.parryable == true,
+    source_actor = self.source_actor or self.owner or msg.url(),
+    boss_id = self.boss_id,
+    source_attack = self.source_attack_str,
+    reaction_type = self.reaction_type_str,
+    attack_type = self.attack_type_id,
+  })
+  if self.attack_type_id then
+    payload.attack_type = self.attack_type_id
+  end
+  pcall(msg.post, target, hash("mvtk_apply_damage"), payload)
+  CombatFeedback.attack_impact("melee", dmg, self.boss_id, other_id, {
+    sfx = "hit_melee", player_combat = self._player_lifetime == true,
+  })
+  -- Notify owner if requested (for pogo/down-strike bounce etc.)
+  if self.on_hit_msg and self.on_hit_msg ~= "" then
+    local target = self.owner or sender
+    pcall(msg.post, target, self.on_hit_msg, { other = other_id })
+  end
+end
+
+function late_update(self, dt)
+  if not self._covered_targets or self.t <= 0 or SpawnBudget.attack_retired(self._attack_id)
+    or (Pause.get and Pause.get()) then return end
+  CrouchCover.retry_triggers(self, "#co", hit_target)
+end
+
 function on_message(self, message_id, message, sender)
+  if SpawnBudget.attack_retired(self._attack_id) then return end
   if message_id == hash("set_owner") then
     self.owner = message and message.owner or sender
     if self.follow_owner and not self.follow_owner_url then
@@ -163,61 +251,15 @@ function on_message(self, message_id, message, sender)
     end
     return
   elseif message_id == hash("trigger_response") then
-    if message.enter and message.other_id then
-      local other_group = message.other_group or message.group
-      if other_group == ENEMY_GROUP and not self.hit_enemy then return end
-      if other_group == BREAKABLE_GROUP and not self.hit_breakable then return end
-      -- Prevent the same target from being hit twice by this swing
-      local target_key = tostring(message.other_id)
-      if self._hit_targets[target_key] then return end
-      -- Cross-hitbox dedup: if another hitbox in the same swing already hit
-      -- this target, swallow the hit. Skipped when swing_id_str is empty
-      -- (enemy / boss paths); they keep current per-instance behavior.
-      if self.swing_id_str ~= "" and SwingRegistry.has_hit(self.swing_id_str, target_key) then
-        self._hit_targets[target_key] = true
-        return
-      end
-      self._hit_targets[target_key] = true
-      if self.swing_id_str ~= "" then
-        SwingRegistry.mark_hit(self.swing_id_str, target_key)
-      end
-      if Debug.global.enable or Debug.combat.melee then
-        print(string.format("[MELEE_HITBOX] hit -> %s group=%s other_group=%s", tostring(message.other_id), tostring(message.group), tostring(message.other_group)))
-      end
-      -- Send to the game object id directly. Some generated prefabs use
-      -- script ids like "#enemy" instead of "#script".
-      local target = to_go_target(message.other_id)
-      -- Send a damage message to the other GO
-      local dmg = self.damage or 1
-      local kb  = self.knockback or 0
-      local dir = (self.dir or 1)
-      local payload = DamagePayload.build({
-        amount = dmg,
-        status_id = self.status_id,
-        status_chance = self.status_chance,
-        damage_type = self.damage_type ~= "" and self.damage_type or "slash",
-        kx = (self.kx ~= 0) and self.kx or (kb * dir),
-        ky = self.ky or 0,
-        stun_t = self.stun_t or 0.10,
-        parryable = self.parryable == true,
-        source_actor = self.source_actor or self.owner or msg.url(),
-        boss_id = self.boss_id,
-        source_attack = self.source_attack_str,
-        reaction_type = self.reaction_type_str,
-        attack_type = self.attack_type_id,
-      })
-      if self.attack_type_id then
-        payload.attack_type = self.attack_type_id
-      end
-      pcall(msg.post, target, hash("mvtk_apply_damage"), payload)
-      CombatFeedback.attack_impact("melee", dmg, self.boss_id, message.other_id, {
-        sfx = "hit_melee", player_combat = self._player_lifetime == true,
-      })
-      -- Notify owner if requested (for pogo/down-strike bounce etc.)
-      if self.on_hit_msg and self.on_hit_msg ~= "" then
-        local target = self.owner or sender
-        pcall(msg.post, target, self.on_hit_msg, { other = message.other_id })
-      end
+    if not message.enter then
+      CrouchCover.end_trigger(self, message.other_id)
+      return
     end
+    local other = message.other_id
+    if not other then return end
+    local other_group = message.other_group or message.group
+    if other_group == hash("player") and CrouchCover.defer_trigger(self, other, "#co", message, sender) then return end
+    CrouchCover.end_trigger(self, other)
+    hit_target(self, other, other_group, message, sender)
   end
 end

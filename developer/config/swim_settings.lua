@@ -1,5 +1,5 @@
 -- developer/config/swim_settings.lua
--- Default swimming movement and oxygen tuning.
+-- Default swimming movement, oxygen tuning, and the low-air warning sound.
 
 return {
     -- Full stroke speed, in pixels per second. Use a positive speed.
@@ -23,10 +23,27 @@ return {
     bubble_interval = 0.5,
     -- Full meter, in oxygen units. Use a positive amount.
     oxygen_max = 10.0,
+    -- One-shot warning cues while breath is low and draining or empty.
+    low_air_warning = {
+        -- Registered SFX ID in sound_bank.lua, which also sets its volume. Use "" for silence.
+        sound = "",
+        -- Share of a full breath, from 0 to 1. Tune this together with oxygen.low_share in hud_layout.lua.
+        threshold = 0.3,
+        -- Seconds between warnings at low breath. Use a positive value. Repeats use 60 Hz windows.
+        interval = 1.0,
+        -- Share of a full breath, from 0 up to but below threshold, for the faster repeat.
+        critical_threshold = 0.1,
+        -- Seconds between warnings at critical or empty breath. Use a positive value below interval.
+        critical_interval = 0.5,
+    },
     -- Oxygen used per second below the surface. Use zero or more.
     oxygen_drain_rate = 1.0,
     -- Oxygen restored per second at the surface or in a default air pocket. Use zero or more.
     oxygen_refill_rate = 2.0,
     -- Exit speed required for a splash event, in pixels per second. Use zero or more.
     surface_splash_threshold = 50,
+    -- Share of a bone-feet (Spine) hero's height, soles to head, that floats above the surface. Use 0 to 1.
+    -- Such a hero counts as under water while his head is, and settles to this float when he enters.
+    -- Heroes without bone feet keep the root-based surface rules and ignore it.
+    float_head_share = 0.3,
 }

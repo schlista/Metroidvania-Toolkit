@@ -6,17 +6,10 @@
 -- stack of the first such ray from each place, so a play log names the script
 -- (Stage 9 A46). developer/config/debug_config.lua dev_tools.trace_zero_rays
 -- turns it off.
-local M = {}
-
--- Box2D compares 32-bit float ends, so a sub-pixel ray far from the world origin
--- warns as well as an exact zero.
-M.EPSILON = 0.01
+local Segment = require "mvtk.core.ray_segment"
+local M = {EPSILON = Segment.EPSILON, is_near_zero = Segment.is_near_zero}
 
 local installed, seen = false, {}
-
-function M.is_near_zero(from, to)
-    return math.abs(from.x - to.x) < M.EPSILON and math.abs(from.y - to.y) < M.EPSILON
-end
 
 -- Returns true when the wrapper is in place. Every module reads physics.raycast
 -- when it casts, so wrapping the table field covers them.

@@ -5,6 +5,7 @@
 -- behaviour independently of art. Skin-only ids inherit the configured default.
 
 local M = {}
+local EnemyScale = require "mvtk.enemies.enemy_scale"
 
 M.DEFAULT_SKIN_BASE_TYPE = "slime"
 
@@ -80,8 +81,14 @@ function M.resolve_with_archetype(enemy_type, archetype, base_types, skins_manif
         return nil
     end
     local default = optional_archetype(opts and opts.default_archetype) or M.DEFAULT_SKIN_BASE_TYPE
+    local scale = opts and opts.scale or 1
+    local cache
+    if opts and type(opts.cache) == "table" then
+        opts.cache[scale] = opts.cache[scale] or {}
+        cache = opts.cache[scale]
+    end
     local cache_key = key .. "|" .. (archetype or "") .. "|" .. default
-    local cached, hit = cache_get(opts and opts.cache, cache_key)
+    local cached, hit = cache_get(cache, cache_key)
     if hit then
         return cached
     end
@@ -94,7 +101,7 @@ function M.resolve_with_archetype(enemy_type, archetype, base_types, skins_manif
             local cfg = deep_copy(base_types[archetype])
             if has_skin then cfg.skin = key end
             cfg._archetype = archetype
-            return cache_put(opts and opts.cache, cache_key, cfg)
+            return cache_put(cache, cache_key, EnemyScale.apply_type(cfg, scale))
         elseif opts and type(opts.logger) == "function" then
             opts.logger("Unknown enemy archetype '" .. archetype .. "'; using art resolution")
         end
@@ -106,7 +113,7 @@ function M.resolve_with_archetype(enemy_type, archetype, base_types, skins_manif
         if has_skin and skin_value_is_unset(cfg.skin) then
             cfg.skin = key
         end
-        return cache_put(opts and opts.cache, cache_key, cfg)
+        return cache_put(cache, cache_key, EnemyScale.apply_type(cfg, scale))
     end
 
     if has_skin then
@@ -125,11 +132,11 @@ function M.resolve_with_archetype(enemy_type, archetype, base_types, skins_manif
             cfg.color = nil
             cfg._synthesized_from = default
             if not stale_default then log_synthesized(opts, key, default) end
-            return cache_put(opts and opts.cache, cache_key, cfg)
+            return cache_put(cache, cache_key, EnemyScale.apply_type(cfg, scale))
         end
     end
 
-    return cache_put(opts and opts.cache, cache_key, nil)
+    return cache_put(cache, cache_key, nil)
 end
 
 function M.resolve(enemy_type, base_types, skins_manifest, opts)

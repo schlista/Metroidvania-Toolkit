@@ -38,11 +38,13 @@ local STATIC_TEXT = {
     ["btn_pause_on_focus_loss_label"] = "settings.btn_pause_on_focus_loss_label",
     ["btn_pause_on_controller_disconnect_label"] = "settings.btn_pause_on_controller_disconnect_label",
     ["btn_view_fill_label"] = "settings.btn_view_fill_label",
+    ["btn_frame_rate_limit_label"] = "settings.btn_frame_rate_limit_label",
     ["btn_brightness_label"] = "settings.btn_brightness_label",
     ["btn_language_label"] = "settings.language",
 }
 local MenuText = require "mvtk.ui.menu_text"
 local Typography = require "developer.config.menu_typography"
+local optional_wording = {missing_ui = ""}
 
 -- Selection multiplies each authored base; revisiting a tab must not shrink it.
 local function text_scale(self, node, multiplier)
@@ -73,7 +75,12 @@ end
 local function refresh_static_text(self)
     for id, key in pairs(STATIC_TEXT) do
         local ok, node = pcall(gui.get_node, id)
-        if ok and node then gui.set_text(node, DisplayText.ui(key)) end
+        if ok and node then
+            local text
+            if id == "btn_frame_rate_limit_label" then text = DisplayText.ui(key, nil, optional_wording)
+            else text = DisplayText.ui(key) end
+            gui.set_text(node, text)
+        end
     end
     if self.restart_dialog then
         gui.set_text(self.restart_dialog.title, DisplayText.ui("settings.restart_title"))
@@ -105,6 +112,7 @@ local FOCUS_ROWS = {
     { id = "mute_when_unfocused", tab = "audio" },
     { id = "pause_on_focus_loss", tab = "graphics" },
     { id = "view_fill", tab = "graphics" },
+    { id = "frame_rate_limit", tab = "graphics" },
     { id = "brightness", tab = "graphics" },
     { id = "pause_on_controller_disconnect", tab = "controls" },
     { id = "language", tab = "graphics" },
@@ -135,6 +143,13 @@ local function update_focus_rows(self, tab)
                 gui.set_enabled(row.label, row.visible)
                 gui.set_enabled(row.value, row.visible)
                 gui.set_text(row.value, DisplayText.ui(policy.mode == "expand" and "settings.show_more" or "settings.keep_ratio"))
+            elseif row.id == "frame_rate_limit" then
+                gui.set_enabled(row.bg, row.visible)
+                gui.set_enabled(row.label, row.visible)
+                gui.set_enabled(row.value, row.visible)
+                local hz = Settings.get_frame_rate_limit()
+                gui.set_text(row.value, hz == 0 and DisplayText.ui("settings.frame_rate_screen", nil, optional_wording)
+                    or string.format("%d", hz))
             else
                 gui.set_text(row.value, DisplayText.ui(Settings["get_" .. row.id]() and "settings.on" or "settings.off"))
             end
@@ -164,6 +179,17 @@ local function toggle_focus_row(self, id, direction)
                 local policy = ViewPolicy.current()
                 if not policy.player_choice then return false end
                 Settings.set_view_fill(policy.mode == "expand" and "letterbox" or "expand")
+            elseif row.id == "frame_rate_limit" then
+                local choices, current = Settings.get_frame_rate_choices(), Settings.get_frame_rate_limit()
+                local step = direction or 1
+                local next_index = step < 0 and #choices or 1
+                for i, choice in ipairs(choices) do
+                    if choice == current then
+                        next_index = (i - 1 + step) % #choices + 1
+                        break
+                    end
+                end
+                Settings.set_frame_rate_limit(choices[next_index])
             else
                 Settings["set_" .. id](not Settings["get_" .. id]())
             end
@@ -175,7 +201,8 @@ local function toggle_focus_row(self, id, direction)
 end
 local function reset_focus_preference(tab)
     for _, row in ipairs(FOCUS_ROWS) do
-        if row.tab == tab and row.id ~= "view_fill" and row.id ~= "brightness" and row.id ~= "language" then
+        if row.tab == tab and row.id ~= "view_fill" and row.id ~= "frame_rate_limit"
+            and row.id ~= "brightness" and row.id ~= "language" then
             local section = tab == "audio" and "audio" or "gameplay"
             Settings["set_" .. row.id](Settings.get_defaults()[section][row.id])
         end
@@ -483,6 +510,12 @@ update_graphics_ui = function(self)
         self.graphics_items[#self.graphics_items + 1] = id
     end
     if ViewPolicy.current().player_choice then self.graphics_items[#self.graphics_items + 1] = "view_fill" end
+    if self.frame_rate_row then
+        self.frame_rate_row.visible = Settings.show_frame_rate_limit()
+            and DisplayText.ui("settings.btn_frame_rate_limit_label", nil, optional_wording) ~= ""
+            and DisplayText.ui("settings.frame_rate_screen", nil, optional_wording) ~= ""
+        if self.frame_rate_row.visible then self.graphics_items[#self.graphics_items + 1] = "frame_rate_limit" end
+    end
     self.brightness_visible = require("mvtk.render.post_fx").creator().player_brightness
     if self.brightness_visible then self.graphics_items[#self.graphics_items + 1] = "brightness" end
     self.graphics_items[#self.graphics_items + 1] = "reset"
@@ -1033,7 +1066,9 @@ function init(self)
             gui.set_parent(value, self.tabs[spec.tab].page, false)
             -- Static labels bind from their UI keys in refresh_static_text.
             make_pickable(bg)
-            self.focus_rows[#self.focus_rows + 1] = { id = spec.id, tab = spec.tab, bg = bg, label = label, value = value }
+            local row = { id = spec.id, tab = spec.tab, bg = bg, label = label, value = value }
+            self.focus_rows[#self.focus_rows + 1] = row
+            if spec.id == "frame_rate_limit" then self.frame_rate_row = row end
         end
     end
 
@@ -1142,8 +1177,10 @@ function on_input(self, action_id, action)
                 self.restart_confirmed = true
                 return true
             elseif InputPrompts.menu_matches("back", action_id) then
-                -- Cancel restart
+                -- Cancel restart. Back closes this menu on its release, so the
+                -- same press's release is swallowed and only the notice closes.
                 self.show_restart_dialog = false
+                self.capture_release_action = action_id
                 return true
             end
         end
@@ -1241,6 +1278,8 @@ function on_input(self, action_id, action)
                 update_graphics_ui(self)
             elseif self.current_tab == "graphics" and self.graphics_items[self.selected_item] == "view_fill" then
                 toggle_focus_row(self, "view_fill")
+            elseif self.current_tab == "graphics" and self.graphics_items[self.selected_item] == "frame_rate_limit" then
+                toggle_focus_row(self, "frame_rate_limit", -1)
             elseif self.current_tab == "controls" then
                 local item = self.controls_items[self.selected_item]
                 if item == "icon_theme" then
@@ -1276,6 +1315,8 @@ function on_input(self, action_id, action)
                 update_graphics_ui(self)
             elseif self.current_tab == "graphics" and self.graphics_items[self.selected_item] == "view_fill" then
                 toggle_focus_row(self, "view_fill")
+            elseif self.current_tab == "graphics" and self.graphics_items[self.selected_item] == "frame_rate_limit" then
+                toggle_focus_row(self, "frame_rate_limit", 1)
             elseif self.current_tab == "controls" then
                 local item = self.controls_items[self.selected_item]
                 if item == "icon_theme" then

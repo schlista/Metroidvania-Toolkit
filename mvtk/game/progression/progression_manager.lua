@@ -7,7 +7,16 @@ local Debug = Util.require_config('developer.config.debug_config')
 -- Start unlocks come from the merged Project > Game Settings... + ability_defaults.lua
 -- settings (never the raw baseline file) and are re-evaluated on load.
 local Provenance = require "mvtk.abilities.ability_provenance"
-local AbilityManager = Util.require_module("mvtk.abilities.ability_manager")
+local ABILITY_MANAGER_MODULE = "mvtk.abilities.ability_manager"
+local loaded_ability_manager
+local pending_ability_sync
+local function ability_manager()
+    if not loaded_ability_manager then
+        local ok, manager = pcall(require, ABILITY_MANAGER_MODULE)
+        if ok and type(manager) == "table" then loaded_ability_manager = manager end
+    end
+    return loaded_ability_manager
+end
 local M = {}
 
 -- Start-only unlocks removed by the last init() because the current settings
@@ -34,7 +43,7 @@ local progression_data = new_progression_data()
 
 local normalize_ability_id = Util.normalize_ability_id
 
-local function retain_defined_abilities(data)
+local function retain_defined_abilities(data, AbilityManager)
     if not (AbilityManager and AbilityManager.get_ability_info) then return end
     for ability_id in pairs(data.unlocked_abilities) do
         if not AbilityManager.get_ability_info(ability_id) then
@@ -44,7 +53,7 @@ local function retain_defined_abilities(data)
     end
 end
 
-local function normalize_progression_data(save_data)
+local function normalize_progression_data(save_data, AbilityManager)
     local normalized = new_progression_data()
     if type(save_data) == "table" then
         for key in pairs(normalized) do
@@ -66,11 +75,11 @@ local function normalize_progression_data(save_data)
         and normalized.collectibles_found or {}
 
     -- Saved IDs without a current definition are ignored during restoration.
-    retain_defined_abilities(normalized)
+    retain_defined_abilities(normalized, AbilityManager)
     return normalized
 end
 
-local function get_ability_info(ability_id)
+local function get_ability_info(ability_id, AbilityManager)
     if not (AbilityManager and AbilityManager.get_ability_info) then
         return nil
     end
@@ -81,7 +90,7 @@ local function get_ability_info(ability_id)
     return nil
 end
 
-local function sync_progression_from_ability_manager()
+local function sync_progression_from_ability_manager(AbilityManager)
     if not (AbilityManager and AbilityManager.get_unlocked_abilities) then
         return
     end
@@ -116,7 +125,7 @@ end
 -- defaults restore), which drops every runtime unlock while this module still
 -- holds them. Without this push the two disagree for the rest of the session
 -- and ability gates read as locked.
-function M.resync_ability_manager()
+local function resync_ability_manager(AbilityManager)
     if not (AbilityManager and AbilityManager.unlock_ability) then
         return 0
     end
@@ -140,7 +149,7 @@ function M.resync_ability_manager()
     return restored
 end
 
-local function apply_checkpoint_ability_payload()
+local function apply_checkpoint_ability_payload(AbilityManager)
     local ok_cp, Checkpoint = pcall(require, "mvtk.core.checkpoint")
     if not ok_cp or not Checkpoint or not Checkpoint.data then
         return
@@ -168,10 +177,45 @@ local function sync_level_stats(cfg)
     require("mvtk.player.player_stats").set_source("leveling", effects, {layer = "permanent"})
 end
 
+local function hydrate_ability_manager(AbilityManager)
+    if AbilityManager.set_revoked_start_unlocks then
+        pcall(AbilityManager.set_revoked_start_unlocks, revoked_start_unlocks)
+    end
+    if AbilityManager.init then
+        pcall(AbilityManager.init, { unlocked = progression_data.unlocked_abilities })
+    end
+    -- Save-loaded ability provider data wins over defaults/init ordering.
+    apply_checkpoint_ability_payload(AbilityManager)
+    sync_progression_from_ability_manager(AbilityManager)
+    return resync_ability_manager(AbilityManager)
+end
+
+function M.resync_ability_manager()
+    local AbilityManager = ability_manager()
+    if not AbilityManager then return 0 end
+    local pending = pending_ability_sync
+    pending_ability_sync = nil
+    if pending == "hydrate" then
+        local token = GameEvents.mute()
+        local ok, restored = pcall(function()
+            retain_defined_abilities(progression_data, AbilityManager)
+            return hydrate_ability_manager(AbilityManager)
+        end)
+        GameEvents.unmute(token)
+        if not ok then
+            pending_ability_sync = pending_ability_sync or pending
+            error(restored, 0)
+        end
+        return restored
+    end
+    return resync_ability_manager(AbilityManager)
+end
+
 local function init_muted(save_data)
     prog_log("[PROGRESSION] Initializing progression system...")
 
-    progression_data = normalize_progression_data(save_data)
+    local AbilityManager = ability_manager()
+    progression_data = normalize_progression_data(save_data, AbilityManager)
     local cfg = M.leveling_settings()
     local Curve = require "mvtk.game.progression.level_curve"
     progression_data.experience = math.min(progression_data.experience, Curve.total_for_level(Curve.max_level(cfg), cfg))
@@ -183,29 +227,20 @@ local function init_muted(save_data)
     -- pickups reappear. Legacy saves are only tagged, never revoked.
     revoked_start_unlocks = Provenance.reconcile(progression_data, Provenance.start_defaults(), not save_data)
     -- Old Wizard overrides can still mention IDs whose definitions were removed.
-    retain_defined_abilities(progression_data)
+    retain_defined_abilities(progression_data, AbilityManager)
     for ability_id in pairs(revoked_start_unlocks) do
         print(string.format(
             "[PROGRESSION] %s was only a start unlock and the current Project > Game Settings... settings no longer grant it; its pickup can appear again.",
             tostring(ability_id)))
     end
-    if AbilityManager and AbilityManager.set_revoked_start_unlocks then
-        pcall(AbilityManager.set_revoked_start_unlocks, revoked_start_unlocks)
+    pending_ability_sync = nil
+    if AbilityManager then
+        hydrate_ability_manager(AbilityManager)
+    else
+        -- Keep the saved IDs and provenance until definition validation and
+        -- runtime hydration can run against the actual registry.
+        pending_ability_sync = "hydrate"
     end
-
-    if AbilityManager and AbilityManager.init then
-        pcall(AbilityManager.init, {
-            unlocked = progression_data.unlocked_abilities,
-        })
-    end
-    -- Ensure save-loaded ability provider data wins over defaults/init ordering.
-    apply_checkpoint_ability_payload()
-    sync_progression_from_ability_manager()
-
-    -- ...and push the merged list back, so a reset AbilityManager regains any
-    -- unlock that only survived here.
-    M.resync_ability_manager()
-
 end
 
 function M.init(save_data)
@@ -225,7 +260,9 @@ end
 function M.unlock_ability(ability, opts)
     if not ability then return end
     local id = normalize_ability_id(ability) or tostring(ability)
-    if AbilityManager and AbilityManager.get_ability_info and not get_ability_info(id) then return false end
+    local AbilityManager = ability_manager()
+    if AbilityManager and pending_ability_sync then M.resync_ability_manager() end
+    if AbilityManager and AbilityManager.get_ability_info and not get_ability_info(id, AbilityManager) then return false end
     local already_unlocked = progression_data.unlocked_abilities[id] == true
     progression_data.unlocked_abilities[id] = true
     Provenance.record(progression_data, id, type(opts) == "table" and opts.source or nil)
@@ -244,7 +281,8 @@ function M.unlock_ability(ability, opts)
         end
     end
 
-    local info = get_ability_info(id)
+    if not AbilityManager then pending_ability_sync = pending_ability_sync or "unlocks" end
+    local info = get_ability_info(id, AbilityManager)
     local label = (info and info.name) or id:gsub('_', ' ')
     local enabled_state = (info and info.enabled) or enabled_opt
 

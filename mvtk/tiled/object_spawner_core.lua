@@ -42,8 +42,23 @@ local SIZE_DEBUG_TYPES = {
 -- Services are registered by mvtk.tiled.spawner_registry so this core can
 -- dispatch objects without owning lazy require caches for every subsystem.
 
-local ok_cm, CollectibleManager = pcall(require, "mvtk.collectibles.collectible_manager")
-if not ok_cm then CollectibleManager = nil end
+local COLLECTIBLES_MODULE = "mvtk.collectibles.collectible_manager"
+local loaded_collectibles
+local function collectible_manager()
+    if not loaded_collectibles then
+        local ok, manager = pcall(require, COLLECTIBLES_MODULE)
+        if ok and type(manager) == "table" then loaded_collectibles = manager end
+    end
+    return loaded_collectibles
+end
+
+-- Handlers capture their context when installed. Resolve the manager when a
+-- handler registers a pickup so that context also works with a late manager.
+local CollectibleManager = {}
+function CollectibleManager.spawn_collectible(...)
+    local manager = collectible_manager()
+    if manager then return manager.spawn_collectible(...) end
+end
 local ok_em, EnemyManager = pcall(require, "mvtk.enemies.enemy_manager")
 if not ok_em then EnemyManager = nil end
 local TiledParser = require "mvtk.tiled.tiled_parser"
@@ -170,6 +185,7 @@ local function infer_object_type(object)
     if present("encounter_wave") then return "encounter_spawn" end
     if present("movement_zone_id") then return "movement_zone" end
     if present("cannon_id") then return "launch_cannon" end
+    if present("orb_id") then return "color_orb" end
     if present("bank_id") then return "bank" end
     if present("altar_id") then return "offering_altar" end
     if present("shop_id") then return "shop" end
@@ -1611,8 +1627,11 @@ function M.clear_room(room_id)
     
     -- Notify CollectibleManager to clean up collectible data
     if #collectibles_cleared > 0 then
-        pcall(CollectibleManager.unload_room, room_id)
-        print(string.format("[OBJECT_SPAWNER] Notified CollectibleManager to unload room '%s'", room_id))
+        local manager = collectible_manager()
+        if manager then
+            pcall(manager.unload_room, room_id)
+            print(string.format("[OBJECT_SPAWNER] Notified CollectibleManager to unload room '%s'", room_id))
+        end
     end
 
     if #gates_cleared > 0 then

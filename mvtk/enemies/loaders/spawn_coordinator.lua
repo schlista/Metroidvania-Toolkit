@@ -51,7 +51,7 @@ function M.apply_spawn_multipliers(config)
     local scaled = {
         health = scale_positive_int(config.health, config.health_multiplier, 1),
         damage = scale_positive_int(config.damage, config.damage_multiplier, 1),
-        contact_damage = scale_positive_int(
+        contact_damage = tonumber(config.contact_damage) == 0 and 0 or scale_positive_int(
             config.contact_damage or config.damage,
             config.contact_damage_multiplier,
             config.damage or 1

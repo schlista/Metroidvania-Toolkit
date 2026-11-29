@@ -3,6 +3,7 @@
 -- Each ring can hit the player once.
 -- @module boss_attacks.wave
 
+local AttackScale = require "mvtk.bosses.attack_scale"
 local C = require "mvtk.bosses.boss_attacks.common"
 local Indicator = require "mvtk.bosses.indicator_geometry"
 local Telegraph = require "mvtk.bosses.boss_telegraph"
@@ -29,10 +30,10 @@ function M.execute(boss, pattern, instance)
     local rings = wave.rings or C.Defaults.default_wave_rings
     if rings < 1 then return end
     local ring_delay = wave.ring_delay or C.Defaults.default_wave_ring_delay
-    local step = wave.radius_step or C.Defaults.default_wave_radius_step
-    local thickness = wave.thickness or 40
+    local step = wave.radius_step or AttackScale.attack_value(pattern, "default_wave_radius_step", C.Defaults.default_wave_radius_step)
+    local thickness = wave.thickness or AttackScale.attack_value(pattern, "default_wave_thickness", 40)
     local damage = (wave.damage or pattern.damage or C.Defaults.default_wave_damage) * C.damage_mult(boss)
-    local knockback = wave.knockback or C.Defaults.default_aoe_knockback
+    local knockback = wave.knockback or AttackScale.attack_value(pattern, "default_aoe_knockback", C.Defaults.default_aoe_knockback)
 
     local origin = go.get_position()
     local warning = Telegraph.lock_indicator(boss, pattern, instance)

@@ -3012,10 +3012,10 @@ return {
         ["visuals"] = {
             members = {
                 ["boss_visual_type"] = {
-                    default = "sprite",
+                    default = "inherit",
                 },
                 ["intro_animation"] = {
-                    default = "none",
+                    default = "inherit",
                 },
                 ["source_layer"] = {
                     default = "environment",

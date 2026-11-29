@@ -85,7 +85,7 @@ function M.clamp(x, y, rect, hw, hh, feet, floor_min)
 end
 
 --- World point inset by the given half extents. Ground anchors use the boss's height.
-function M.anchor(rect, name, boss_pos, player_pos, half_width, half_height, feet, floor_min)
+function M.anchor(rect, name, boss_pos, player_pos, half_width, half_height, feet, floor_min, behind_distance)
     if not rect or not Moves.is_anchor(name) then return nil end
     local hw = math.max(0, tonumber(half_width) or 0)
     local hh = math.max(0, tonumber(half_height) or 0)
@@ -102,7 +102,7 @@ function M.anchor(rect, name, boss_pos, player_pos, half_width, half_height, fee
             x = player_pos.x
         else
             local direction = player_pos.x >= boss_pos.x and 1 or -1
-            local distance = tonumber(Defaults.behind_player_distance) or Moves.behind_player_distance
+            local distance = tonumber(behind_distance or Defaults.behind_player_distance) or Moves.behind_player_distance
             x = player_pos.x + direction * math.max(0, distance)
         end
     else

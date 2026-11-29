@@ -16,7 +16,7 @@ function M.pre_physics(self, dt, input)
     local bomb = require("mvtk.core.util").require_config("developer.config.player_actions").bomb
     local bomb_press = bomb and (input.move_y or 0) <= -bomb.down_threshold
         and self._ability_can_use and self._ability_can_use("bomb")
-    if not aim.stance or not self.grounded or self._compact_active
+    if not aim.stance or not self.grounded or self._swim_attack_set_active or self._compact_active
         or (self._stun_t or 0) > 0 or self._in_climb or self._on_wall
         or self._ledge_hanging or self._ledge_climbing or self._ledge_kinematic or bomb_press then
         -- Bomb actions run later and need the same queued press and Down input.

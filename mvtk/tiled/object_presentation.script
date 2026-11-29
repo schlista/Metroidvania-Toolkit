@@ -4,13 +4,25 @@ local Manifest = require "developer.config.object_art_generated"
 local Animation = require "mvtk.tiled.art_animation"
 go.property("art_id", "")
 
+local function clear_effects(self)
+    for component in pairs(self.playing or {}) do
+        particlefx.stop(msg.url(self.holder.socket, self.holder.path, component), { clear = true })
+        self.playing[component] = nil
+    end
+end
+
 local function set_art(self, state)
     self.state = state
+    if state.presence_held then
+        clear_effects(self)
+        self.animation_time, self.cooldown = 0, 0
+    end
     local selected = self.states[state.state] and state.state or "default"
     local fallback = selected ~= state.state and state.fallbacks and state.fallbacks[state.state]
     for _, art in ipairs(self.art) do
         if go.exists(art.url) then
-            local visible = not state.removed and state.visible ~= false and (art.state == selected or art.state == "always")
+            local visible = not state.removed and not state.presence_held and state.visible ~= false
+                and (art.state == selected or art.state == "always")
             if state.fallbacks then
                 -- Runtime flips are relative to the baked atlas animation,
                 -- preserving Tiled's authored H/V orientation when restored.
@@ -25,8 +37,23 @@ local function set_art(self, state)
             end
             -- Set alpha synchronously as well as enable/disable: saved pickups
             -- must not flash while the queued disable message is delivered.
-            go.set(art.sprite, "tint.w", visible and alpha or 0)
-            msg.post(art.sprite, visible and "enable" or "disable")
+            local style = state.style
+            if style then
+                if style.material and not art.material_set then
+                    go.set(art.sprite, "material", style.material)
+                    art.material_set = true
+                end
+                Presentation.animate_alpha(go, art.sprite, visible, alpha, style.duration,
+                    style.pulse_time, style.pulse_alpha)
+                require("mvtk.core.util").post_component_enabled(art.sprite, visible)
+            else
+                go.set(art.sprite, "tint.w", visible and alpha or 0)
+                if state.record_visibility then
+                    require("mvtk.core.util").post_component_enabled(art.sprite, visible)
+                else
+                    msg.post(art.sprite, visible and "enable" or "disable")
+                end
+            end
             if state.removed then go.delete(art.url) end
         end
     end
@@ -34,6 +61,7 @@ local function set_art(self, state)
 end
 
 local function feedback(self, event)
+    if self.state.presence_held then return end
     local component = self.spec.effects and self.spec.effects[event]
     if not component or (event ~= "collected" and event ~= "destroyed" and self.cooldown > 0) then return end
     self.cooldown = self.spec.effect_cooldown or 0
@@ -97,6 +125,7 @@ end
 
 function update(self, dt)
     if not self.spec then return end
+    if self.state.presence_held and go.exists(self.owner) then return end
     self.animation_time = (self.animation_time or 0) + dt
     self.cooldown = math.max(0, self.cooldown - dt)
     if go.exists(self.owner) then
@@ -118,7 +147,7 @@ function update(self, dt)
 end
 
 function late_update(self, dt)
-    if self.removed or not self.spec then return end
+    if self.removed or not self.spec or self.state.presence_held then return end
     local time = self.state and self.state.animation_time or self.animation_time or 0
     for _, art in ipairs(self.art) do
         if art.frames and go.exists(art.url) then
@@ -133,7 +162,5 @@ end
 
 function final(self)
     if self.owner then Presentation.detach(self.owner, self.callback) end
-    for component in pairs(self.playing or {}) do
-        particlefx.stop(msg.url(self.holder.socket, self.holder.path, component), { clear = true })
-    end
+    clear_effects(self)
 end

@@ -478,35 +478,28 @@ end
 -- Checkpoint Provider Registration
 -----------------------------------------------------------
 
--- Register with checkpoint system for automatic save/load
-local function register_checkpoint_provider()
-    local ok, Checkpoint = pcall(require, "mvtk.core.checkpoint")
-    if ok and Checkpoint and Checkpoint.register_provider then
-        Checkpoint.register_provider("screenshot_markers", {
-            order = 50,  -- After core systems, before UI
-            capture = function()
-                return M.capture_state()
-            end,
-            apply = function(data, ctx)
-                ss_log("[SCREENSHOT_MARKERS] apply() called with data: " .. tostring(data and #(data.markers or {}) or "nil") .. " for slot " .. tostring(ctx and ctx.slot))
-                M.apply_state(data, ctx)
-            end,
-            defaults = function(ctx)
-                -- Reset to empty state when starting a new game or loading empty slot
-                ss_log("[SCREENSHOT_MARKERS] defaults() called for slot " .. tostring(ctx and ctx.slot) .. " - resetting markers")
-                M.reset()
-                if ctx and ctx.slot then
-                    current_slot = ctx.slot
-                end
-            end,
-        })
-        ss_log("[SCREENSHOT_MARKERS] Registered with checkpoint system")
-        
-        -- Validate slot on registration (in case module was cached from different slot)
-        M.validate_slot()
-    end
-end
+if Util.register_checkpoint_provider("screenshot_markers", {
+    order = 50,  -- After core systems, before UI
+    capture = function()
+        return M.capture_state()
+    end,
+    apply = function(data, ctx)
+        ss_log("[SCREENSHOT_MARKERS] apply() called with data: " .. tostring(data and #(data.markers or {}) or "nil") .. " for slot " .. tostring(ctx and ctx.slot))
+        M.apply_state(data, ctx)
+    end,
+    defaults = function(ctx)
+        -- Reset to empty state when starting a new game or loading empty slot
+        ss_log("[SCREENSHOT_MARKERS] defaults() called for slot " .. tostring(ctx and ctx.slot) .. " - resetting markers")
+        M.reset()
+        if ctx and ctx.slot then
+            current_slot = ctx.slot
+        end
+    end,
+}) then
+    ss_log("[SCREENSHOT_MARKERS] Registered with checkpoint system")
 
-register_checkpoint_provider()
+    -- Validate slot on registration (in case module was cached from different slot)
+    M.validate_slot()
+end
 
 return M

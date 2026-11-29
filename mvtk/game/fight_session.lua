@@ -38,6 +38,11 @@ end
 function M.state() return session and session.phase or "idle" end
 function M.kind() return session and session.kind end
 
+function M.is_practising(identity)
+    return session and session.kind == "practice" and session.phase ~= "ending"
+        and session.identities[identity] == true
+end
+
 function M.finish()
     if not session or session.kind ~= "practice" then return false, "No practice is active." end
     if session.phase == "ending" then return false, "Restart already requested." end

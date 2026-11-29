@@ -104,6 +104,12 @@ embedded_components {
   ""
 }
 embedded_components {
+  id: "hurtbox_factory"
+  type: "factory"
+  data: "prototype: \"/developer/game/prefabs/boss_hurtbox.go\"\n"
+  ""
+}
+embedded_components {
   id: "collision"
   type: "collisionobject"
   data: "type: COLLISION_OBJECT_TYPE_KINEMATIC\n"

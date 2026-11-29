@@ -667,12 +667,12 @@ var MVTK_GROUPED_PROPERTY_SCHEMA_V2 = (function (previous) {
                         "className": "boss_visuals",
                         "members": {
                             "boss_visual_type": {
-                                "default": "sprite",
+                                "default": "inherit",
                                 "propertyType": "boss_visual_types",
                                 "type": "string"
                             },
                             "intro_animation": {
-                                "default": "none",
+                                "default": "inherit",
                                 "propertyType": "optional_boss_animation_keys",
                                 "type": "string"
                             },
@@ -8211,7 +8211,7 @@ var MVTK_GROUPED_PROPERTY_SCHEMA_V2 = (function (previous) {
         "bosses/boss": {
             "name": "Boss",
             "type": "boss",
-            "version": "2.10.0"
+            "version": "2.11.0"
         },
         "bosses/boss_add_spawner": {
             "name": "Boss Add Spawner",
@@ -8247,6 +8247,11 @@ var MVTK_GROUPED_PROPERTY_SCHEMA_V2 = (function (previous) {
             "name": "Collectible",
             "type": "collectible",
             "version": "2.7.0"
+        },
+        "collectibles/color_orb": {
+            "name": "Color Orb",
+            "type": "color_orb",
+            "version": "2.10.0"
         },
         "collectibles/key": {
             "name": "Key",

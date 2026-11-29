@@ -2,6 +2,7 @@
 -- tuning lives on the actor, so name-only pattern reconstruction is sufficient.
 -- Not a literal require: attack_patterns requires this module, and Bob refuses require cycles.
 local ATTACK_PATTERNS_MODULE = "mvtk.enemies.patterns.attack_patterns"
+local EnemySpeed = require "mvtk.enemies.enemy_speed"
 local M = {}
 local H = {}
 M._helpers = H
@@ -50,7 +51,11 @@ function H.reset(self)
         Util.post_component_enabled("#sprite", true)
         Util.post_component_enabled("#co", true)
     end
-    if self._ambush_trigger_id and self._ambush_trigger_id ~= "" then
+    if not self._presence_held and self._ambush_trigger_id and self._ambush_trigger_id ~= "" then
+        if not self._ambush_url then
+            self._ambush_url = msg.url()
+            require("mvtk.world.trigger_bus").register(self._ambush_trigger_id, self._ambush_url)
+        end
         require("mvtk.world.switch_state").replay(require("mvtk.core.flags"),
             self._ambush_trigger_id, function(on) if on == true then self._ambush_signal = true end end)
     end
@@ -96,10 +101,6 @@ function H.configure(self, overrides)
         self._ambush_url = nil
     end
     self._ambush_trigger_id = channel
-    if channel ~= "" and not self._ambush_url then
-        self._ambush_url = msg.url()
-        require("mvtk.world.trigger_bus").register(channel, self._ambush_url)
-    end
     H.reset(self)
 end
 
@@ -158,7 +159,7 @@ function M.swarm()
         local dx = leader.position.x + math.cos(angle)*cfg.swarm_ring_radius-pos.x
         local dy = leader.position.y + math.sin(angle)*cfg.swarm_ring_radius-pos.y
         local distance = math.sqrt(dx*dx+dy*dy)
-        local speed = (self.speed or 80)*(self._speed_mult or 1)*(self._elite_speed_mult or 1)
+        local speed = EnemySpeed.final(self, "speed", self.speed or 80)
         local vx,vy=0,0
         if distance > 0 then
             local steer=math.min(speed,distance/dt)
@@ -238,7 +239,7 @@ function M.swim()
         if not volume then H.constrain_swim(self,dt);clip(self,{"idle"});return end
         local Detection = require "mvtk.enemies.detection"
         local target = Detection.get_player_position()
-        local speed = self._roster.swim_speed * (self._speed_mult or 1) * (self._elite_speed_mult or 1)
+        local speed = EnemySpeed.final(self, "swim_speed", self._roster.swim_speed)
         local chase = target and water_at(target.x,target.y) == volume
             and not self._leash_returning and (self._leash_cooldown or 0) <= 0
             and Detection.can_detect_player(self.pos,self._detection_range or 240,false)
@@ -312,8 +313,7 @@ function M.hop()
         if self._leash_returning or (self._leash_cooldown or 0)>0 then return end
         if state.phase == "in_air" then
             if self._airborne then
-                local speed = state.direction * (self.speed or 80)
-                    * (self._speed_mult or 1) * (self._elite_speed_mult or 1)
+                local speed = state.direction * EnemySpeed.final(self, "speed", self.speed or 80)
                 local rise
                 if dt > 0 and (self._vy or 0) > 0 then rise = math.max(0, (self._vy - Ground.gravity() * dt) * dt) end
                 local vx, hit = Terrain.limit(self, "x", speed, dt, rise)
@@ -342,7 +342,7 @@ function M.hop()
             end
             local gravity = Ground.gravity()
             local launch_speed = math.sqrt(2*gravity*cfg.hop_height)
-            local speed = (self.speed or 80)*(self._speed_mult or 1)*(self._elite_speed_mult or 1)
+            local speed = EnemySpeed.final(self, "speed", self.speed or 80)
             local reference_dt = Timers.engine_reference_step()
             local probe_dt = dt > 0 and dt or reference_dt
             local guarded = self._ledge and self._ledge.enabled and not Ground.can_fall(self)
@@ -447,7 +447,7 @@ function M.surface_crawl()
         local nx, ny = state.nx, state.ny
         local direction = self.facing < 0 and -1 or 1
         local tx, ty = ny*direction, -nx*direction
-        local speed = cfg.crawl_speed * (self._speed_mult or 1) * (self._elite_speed_mult or 1)
+        local speed = EnemySpeed.final(self, "crawl_speed", cfg.crawl_speed)
         local step = speed*dt
         local forward = cast(pos.x,pos.y,tx*(gap+step),ty*(gap+step))
         local next_x, next_y = pos.x+tx*step, pos.y+ty*step

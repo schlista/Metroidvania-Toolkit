@@ -6,6 +6,11 @@ local TriggerBus = require "mvtk.world.trigger_bus"
 local PU = require "mvtk.prefabs.prefab_utils"
 local Util = require "mvtk.core.util"
 local SwitchState = require "mvtk.world.switch_state"
+local PresenceHold = require "mvtk.world.presence_hold"
+local Presentation = require "mvtk.tiled.object_presentation"
+
+local SENSOR = {{url = "#co", probe = "mass"}}
+local WITH_SPRITE = {SENSOR[1], {url = "#sprite", probe = "tint"}}
 
 go.property("plate_id", "")
 go.property("persist_state", false)
@@ -21,6 +26,7 @@ go.property("message_off", "")
 go.property("set_flag", "")
 go.property("sound_on", "")
 go.property("sound_off", "")
+go.property("presence_managed", false)
 go.property("show_sprite", true) -- false when the Tiled layer owns the visible art
 
 -- Optional tile animation swap on press/release. Leave anim_tilemap empty to disable.
@@ -88,7 +94,7 @@ local function update_pressed(self, pressed)
         SwitchState.write_channel(Flags, self.target_id_key, pressed,
             pressed and self.msg_on_text or self.msg_off_text)
     end
-    require("mvtk.tiled.object_presentation").emit("interacted", pressed and "on" or "off")
+    Presentation.emit("interacted", pressed and "on" or "off")
 
     if pressed then
         if self.flag_id_str then
@@ -130,6 +136,30 @@ local function count_touching(self)
         count = count + 1
     end
     return count
+end
+
+local function restore(self)
+    Presentation.restore(self.pressed and "on" or "off")
+    if self.pressed then set_anim_tile(self, self.tile_on) end
+end
+
+local HOLD = {
+    hold = function(self)
+        self.touching = {}
+        self._plate_rescan_frames = nil
+    end,
+    release = function(self)
+        self._plate_initial = nil
+        if self.persist_state then self.pressed = SwitchState.read_own(Flags, self.persist_key) == true end
+        restore(self)
+        -- Give the newly enabled sensor a physics step before declaring an
+        -- unlatched plate empty. New trigger entries use the normal path.
+        if self.pressed and not self.stays_pressed then self._plate_rescan_frames = 2 end
+    end,
+}
+
+local function parts(self)
+    return self.show_sprite and WITH_SPRITE or SENSOR
 end
 
 function init(self)
@@ -176,11 +206,28 @@ function init(self)
     if self.persist_state then
         self.pressed = SwitchState.read_own(Flags, self.persist_key) == true
     end
-    require("mvtk.tiled.object_presentation").restore(self.pressed and "on" or "off")
-    if self.pressed then set_anim_tile(self, self.tile_on) end
+    self._plate_initial = self.presence_managed or nil
+    PresenceHold.adopt(self, parts(self), HOLD)
+    if not self._plate_initial and not self._presence_held then restore(self) end
+end
+
+function update(self, dt)
+    if self._presence_held or PresenceHold.is_held(".") then return end
+    if self._plate_initial then
+        self._plate_initial = nil
+        restore(self)
+    end
+    if self._plate_rescan_frames and dt > 0 then
+        self._plate_rescan_frames = self._plate_rescan_frames - 1
+        if self._plate_rescan_frames == 0 then
+            self._plate_rescan_frames = nil
+            update_pressed(self, count_touching(self) >= self.required_count)
+        end
+    end
 end
 
 function on_message(self, message_id, message, sender)
+    if PresenceHold.on_message(self, message_id, message, parts(self), HOLD) then return end
     if message_id ~= hash("trigger_response") then
         return
     end
@@ -210,9 +257,5 @@ function on_message(self, message_id, message, sender)
     end
 
     local active = count_touching(self) >= self.required_count
-    if active then
-        update_pressed(self, true)
-    else
-        update_pressed(self, false)
-    end
+    if active or not self._plate_rescan_frames then update_pressed(self, active) end
 end

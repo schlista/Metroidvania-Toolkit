@@ -28,6 +28,9 @@ function on_message(self, msg_id, message, sender)
 	end
 end
 function on_input(self, action_id, action)
+	-- Every reader reports every controller sample, the zero included (plan row GC-21, second round). A trigger's
+	-- press is then the toolkit's, not the engine's 0.9, for the overlay's any-press dismissal too.
+	require("mvtk.rooms.input_controller").note_device(action_id, action)
 	local ok, err = pcall(Controller.on_input, self, action_id, action)
 	if not ok then
 		print("[LE.GUI] on_input failed:", err)

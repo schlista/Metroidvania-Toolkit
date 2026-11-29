@@ -182,6 +182,18 @@ return {
             path = "/developer/assets/generated_audio/ability_found.wav",
             volume = 1.0,
         },
+        color_orb = {
+            -- Colour orb pickup reuses the closest sound until you supply your own.
+            path = "/developer/assets/sfx/collectible_sparkle.wav",
+            volume = 0.6,
+            component = "sfx_collectible_sparkle",
+        },
+        color_restored = {
+            -- Colour milestone reuses the closest sound until you supply your own.
+            path = "/developer/assets/generated_audio/ability_found.wav",
+            volume = 1.0,
+            component = "sfx_collect_ability",
+        },
         collect_map = {
             path = "/developer/assets/generated_audio/map_found.wav",
             volume = 0.8,

@@ -107,9 +107,10 @@ end
 
 function M.uses_defold_sprite(object_or_properties, object_type)
     -- All world-object artwork is authored in Tiled. Legacy switches cannot
-    -- resurrect placeholders. Character rendering is the only exception.
+    -- resurrect placeholders. The Color Orb's glow is kept until the art
+    -- baker can see all linked artwork and decide whether to replace it.
     local kind = normalize_type(object_type)
-    return kind == "player" or kind == "enemy" or kind == "boss"
+    return kind == "player" or kind == "enemy" or kind == "boss" or kind == "color_orb"
 end
 
 -- Retained only for reading old exports; new templates no longer offer this

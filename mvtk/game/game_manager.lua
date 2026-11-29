@@ -42,7 +42,12 @@ local function gm_log(...)
 end
 
 local M = {}
-local Config = Util.require_config("developer.config.resolved_config")
+local CONFIG_MODULE = "developer.config.resolved_config"
+local loaded_config
+local function resolved_config()
+    loaded_config = loaded_config or Util.require_config(CONFIG_MODULE, nil)
+    return loaded_config
+end
 local LayoutIO = require "mvtk.rooms.layout_io"
 local RoomManager = require "mvtk.map.streaming.room_manager"
 local ElevatorManager = require "mvtk.elevators.elevator_manager"
@@ -87,6 +92,45 @@ local loading_warned = false
 -- Guard flag to prevent overlapping respawn arrivals.
 local restart_in_progress = false
 local restart_generation = 0
+local restart_cover
+local restart_fights_reset = false
+-- A restart's cover (seconds): the fade to black (one frame), the wait before the rooms are rebuilt (the cover is
+-- black by then at any refresh rate) and the fade back in once the player has arrived.
+local function restart_seconds(value, fallback)
+    local seconds = tonumber(value)
+    return seconds and seconds >= 0 and seconds < math.huge and seconds or fallback
+end
+
+local function watch_restart_arrival(player_url, request)
+    local cover = restart_cover
+    if not cover then return end
+    cover.owner = (type(player_url) == "string" and msg.url(player_url) or player_url).path
+    cover.missed_frames = 0
+
+    -- Replay runs synchronously inside the player, after the room pin is released.
+    -- Let room_arrival unwind its delivery fields even when the player handler raises.
+    local arrival = package.loaded["mvtk.player.room_arrival"]
+    if not arrival or not arrival.get_dispatch then return end
+    local dispatch = arrival.get_dispatch()
+    local function guarded_dispatch(self, id, message, sender)
+        if message.restart_request ~= request then
+            if dispatch then return dispatch(self, id, message, sender) end
+            return
+        end
+        local ok, err = pcall(dispatch, self, id, message, sender)
+        if not ok then
+            log.error("Restart arrival failed: %s", tostring(err))
+            message.restart_request, message.update_camera = nil, false
+            pcall(msg.post, "main:/main_go#script", hash("mvtk_arrival_finished"), {
+                request = request, success = false,
+            })
+        end
+    end
+    cover.restore_dispatch = function()
+        if arrival.get_dispatch() == guarded_dispatch then arrival.set_dispatch(dispatch) end
+    end
+    arrival.set_dispatch(guarded_dispatch)
+end
 
 local function reset_elevators_for_player_lifecycle(reason)
     local ok, result = pcall(ElevatorManager.on_player_death)
@@ -187,8 +231,8 @@ end
 -- ============================================================================
 
 -- Compute a safe spawn position when no checkpoint exists.
-local function compute_default_spawn(layout)
-    local force = Config.player and Config.player.force_spawn
+local function compute_default_spawn(layout, player_config)
+    local force = player_config.force_spawn
     if force and force.enabled then
         return vmath.vector3(force.x or 0, force.y or 0, 0)
     end
@@ -212,6 +256,8 @@ end
 -- Call this when player health reaches zero.
 function M.handle_player_death()
     log.info("💀 HANDLE_PLAYER_DEATH called")
+    -- main has already released the fight for this death.
+    restart_fights_reset = true
 
     -- Persistent cabins survive streamed-room teardown, so invalidate active
     -- trips and return them home before the death screen takes control.
@@ -245,7 +291,7 @@ end
 -- Handle game restart event
 -- Transitions through LOADING state back to PLAYING.
 -- Call this when player chooses to restart after death.
-function M.handle_restart()
+function M.handle_restart(reset_fights)
     -- Guard against stacking restart calls
     if restart_in_progress then
         gm_log("Restart already in progress, ignoring duplicate call")
@@ -267,7 +313,8 @@ function M.handle_restart()
     local player_url = C.URL and C.URL.PLAYER
     -- Resource readiness, rather than a timer, determines when the player
     -- comes back to life. Keep checkpoint preparation in this call.
-    do
+    local request = restart_generation
+    local ok, err = pcall(function()
         local Checkpoint = require "mvtk.core.checkpoint"
         
         -- Clear stale parallax layers from previous room state
@@ -283,10 +330,42 @@ function M.handle_restart()
         -- play and End test session restore the last real save.
         gm_log("Loading latest checkpoint snapshot...")
         local load_ok = Checkpoint.load(Checkpoint.slot or 1, { keep_session_clock = true })
+        if load_ok then
+            -- Refresh the collected set while the loaded flags are intact. This also
+            -- hydrates the flags for hosts that registered their provider late.
+            local Collectibles = package.loaded["mvtk.collectibles.collectible_manager"]
+            if type(Collectibles) == "table" and Collectibles.load_from_save then Collectibles.load_from_save() end
+            Countdown.after_checkpoint_load()
+        end
         require("mvtk.player.assist").after_restart_load(load_ok)
         local penalty_ok = DeathDrop.after_checkpoint_load(load_ok)
         RunStats.after_restart_load(load_ok, penalty_ok)
         if not penalty_ok then M.finish_restart(restart_generation, false); return end
+        if reset_fights and not restart_fights_reset then
+            reset_fights()
+            restart_fights_reset = true
+        end
+        local Config = resolved_config()
+        local player_config = Config and Config.player or {}
+        local respawn = player_config.respawn or {}
+        if load_ok and RoomManager.rebuild_loaded_rooms then
+            -- The world goes back to the save with its flags: a coffin pushed, a pickup taken or an enemy killed
+            -- since the save is as the save had it. The death screen has closed, so the screen is covered at once;
+            -- every room instance is rebuilt from the restored state once the cover is black, and the respawn's
+            -- arrival waits for its room's new instance and fades back in (mvtk/player/room_arrival.lua).
+            if C.URL and C.URL.FADE_GUI then
+                local duration = restart_seconds(respawn.restart_cover_fade, 0.001)
+                if pcall(msg.post, C.URL.FADE_GUI, C.MSG.FADE_TO_BLACK, { duration = duration }) then
+                    restart_cover = { duration = restart_seconds(respawn.restart_fade_in, 0.3) }
+                end
+            end
+            -- Capture the restored flags for both sweeps. An outgoing actor
+            -- can set a live flag or load the reward module during the cover.
+            local restored_flags = require("mvtk.core.flags").export()
+            RoomManager.rebuild_loaded_rooms(restart_seconds(respawn.restart_rebuild_delay, 0.05), restored_flags)
+            local Rewards = package.loaded["mvtk.collectibles.reward_drops"]
+            if type(Rewards) == "table" and Rewards.restore_from_save then Rewards.restore_from_save(restored_flags) end
+        end
         if load_ok then EnemyDefeats.world_reset("respawn") end
         if load_ok then
             gm_log("✅ Checkpoint loaded successfully")
@@ -316,40 +395,59 @@ function M.handle_restart()
             position_kind = resolved.position_kind
         else
             gm_log("Checkpoint unavailable (%s) - using default spawn", tostring(reason))
-            target_pos = compute_default_spawn(layout)
-            Checkpoint.data = Checkpoint.data or {}
+            target_pos = compute_default_spawn(layout, player_config)
             position_kind = "feet"
-            Checkpoint.data.checkpoint = { x = target_pos.x, y = target_pos.y, position_kind = position_kind }
+            -- This placement is provisional while the authored spawn policy is unavailable.
+            if Config then
+                Checkpoint.data = Checkpoint.data or {}
+                Checkpoint.data.checkpoint = { x = target_pos.x, y = target_pos.y, position_kind = position_kind }
+            end
             -- No room hint: arrival infers the fallback room from runtime bounds.
         end
 
         pcall(Checkpoint.apply, player_url, { skip_position = true })
 
         if player_url and go.exists(player_url) then
-            local posted = pcall(msg.post, player_url, C.MSG and C.MSG.RESTORE_HEALTH or hash("mvtk_restore_health"), {
-                respawn_pos = target_pos, room_id = room_id, restart_request = restart_generation, reason = "respawn",
-                position_kind = position_kind,
-                respawn_grace = math.max(0, tonumber(Config.player and Config.player.respawn and Config.player.respawn.iframes) or 0.5),
-            })
-            if not posted then M.finish_restart(restart_generation, false) end
-
             -- Reset enemy detection system
             local DetectionOk, Detection = pcall(require, "mvtk.enemies.detection")
             if DetectionOk and Detection.reset then
                 gm_log("Resetting enemy detection...")
                 Detection.reset()
             end
+
+            watch_restart_arrival(player_url, request)
+            msg.post(player_url, C.MSG and C.MSG.RESTORE_HEALTH or hash("mvtk_restore_health"), {
+                respawn_pos = target_pos, room_id = room_id, restart_request = request, reason = "respawn",
+                position_kind = position_kind,
+                -- The protection is counted from the arrival, which the fade back in still covers: add the fade,
+                -- so the configured time is what the player has once the picture is back.
+                respawn_grace = math.max(0, tonumber(respawn.iframes) or 0.5)
+                    + (restart_cover and restart_cover.duration or 0),
+            })
+            log.info("Player respawn queued for room readiness")
         else
-            M.finish_restart(restart_generation, false)
+            M.finish_restart(request, false)
         end
-        log.info("Player respawn queued for room readiness")
+    end)
+    if not ok then
+        log.error("Restart preparation failed: %s", tostring(err))
+        M.finish_restart(request, false)
     end
 end
 
-function M.finish_restart(request, success)
+function M.finish_restart(request, success, shutting_down)
     if not restart_in_progress or request ~= restart_generation then return false end
     restart_in_progress = false
+    local cover = restart_cover
+    restart_cover = nil
+    if cover then
+        if cover.restore_dispatch then cover.restore_dispatch() end
+        local fade = success and cover.duration > 0 and { duration = cover.duration } or { instant = true }
+        pcall(msg.post, C.URL.FADE_GUI, C.MSG.FADE_FROM_BLACK, fade)
+    end
+    if shutting_down then return true end
     if success then
+        restart_fights_reset = false
         M.set_state(M.STATE.PLAYING)
     else
         M.set_state(M.STATE.GAME_OVER)
@@ -396,6 +494,20 @@ end
 -- Drives the LOADING-state watchdog so a stuck transition surfaces a
 -- warning in the console rather than silently hanging at a black screen.
 function M.update(dt)
+    local cover = restart_cover
+    if cover and cover.owner and RoomManager.has_arrival_for then
+        -- Allow message dispatch between updates: a restore must acquire a pin,
+        -- and releasing that pin must be followed by a completion message.
+        if RoomManager.has_arrival_for(cover.owner) then
+            cover.missed_frames = 0
+        else
+            cover.missed_frames = cover.missed_frames + 1
+            if cover.missed_frames >= 2 then
+                log.warn("Restart arrival did not acknowledge completion")
+                M.finish_restart(restart_generation, false)
+            end
+        end
+    end
     DeathDrop.update(dt)
     PlayerStats.tick(dt, current_state == M.STATE.PLAYING and not Pause.get())
     RunStats.tick(dt, current_state == M.STATE.PLAYING and not Pause.get())
@@ -421,6 +533,7 @@ end
 -- Clean up game manager system
 -- Call this when shutting down the game or resetting to initial state.
 function M.final()
+    M.finish_restart(restart_generation, false, true)
     local fights = package.loaded["mvtk.game.fight_session"]
     if fights and fights.reset_lifetime then fights.reset_lifetime() end
     Countdown.reset_lifetime()
@@ -447,6 +560,7 @@ function M.final()
     lifetime = lifetime + 1
     current_state = M.STATE.INITIALIZING
     restart_in_progress = false
+    restart_fights_reset = false
 end
 
 return M

@@ -1270,7 +1270,11 @@ function update(self, dt)
     if self.config.type == "intangible_barrier" then
         local Barrier = require "mvtk.world.gates.intangible_barrier"
         local active = require("mvtk.player.intangibility").is_active()
-        self._intangible_inside = Barrier.next_inside(self.player_nearby, self._intangible_inside, active)
+        -- A trigger reports an overlap after the physics step that made it, which ran with the passage this
+        -- barrier saw at its previous update (plan GF-C row GC-26).
+        self._intangible_inside = Barrier.next_inside(self.player_nearby, self._intangible_inside,
+            active or self._intangible_seen == true)
+        self._intangible_seen = active
         apply_collision_enabled(self, Barrier.collision_enabled(active, self._intangible_inside))
     end
 

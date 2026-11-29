@@ -12,6 +12,7 @@ local Util = require "mvtk.core.util"
 local Stationary = require "mvtk.bosses.stationary_attack_defaults"
 local Schema = require "mvtk.bosses.attack_pattern_schema"
 local Clock = require "mvtk.bosses.boss_clock"
+local CrouchCover = require "mvtk.player.crouch_cover"
 
 local C = {}
 
@@ -154,7 +155,47 @@ function C.active_frames(instance, duration, check, sample_end, on_end, sampled_
     end, nil, duration, true)
 end
 
--- Optional shape arguments describe the same sample for the debug overlay.
+-- The swept beam uses the lowest corner over the sampled arc, including
+-- corners that reach their minimum between the two end poses.
+local function beam_bottom(origin, direction, length, width, first, last)
+    local half = width * 0.5
+    if not first or first == last then
+        return origin.y + math.min(0, direction.y * length) - math.abs(direction.x) * half
+    end
+    local low, high = math.min(first, last), math.max(first, last)
+    local turn, bottom = 2 * math.pi, math.huge
+    for x = 0, length, length do
+        for side = -1, 1, 2 do
+            local y = side * half
+            local at = -math.pi * 0.5 - math.atan2(y, x)
+            at = at + turn * math.ceil((low - at) / turn)
+            if at <= high then
+                bottom = math.min(bottom, -math.sqrt(x * x + y * y))
+            else
+                bottom = math.min(bottom, x * math.sin(low) + y * math.cos(low),
+                    x * math.sin(high) + y * math.cos(high))
+            end
+        end
+    end
+    return origin.y + bottom
+end
+
+local function shape_bottom(shape, a, b, c, d, e, f)
+    if shape == "beam" and a and b and type(c) == "number" and type(d) == "number" and c > 0 then
+        return beam_bottom(a, b, c, d, e, f)
+    end
+    if shape == "charge" and a and type(a.ground_y) == "number" and type(a.hitbox_half_height) == "number" then
+        return a.ground_y - a.hitbox_half_height
+    end
+    if shape == "swept_band" and type(d) == "number" and type(e) == "number" then return d - e * 0.5 end
+    if not a then return end
+    if shape == "box" and type(c) == "number" then return a.y - c end
+    if shape == "circle" and type(b) == "number" then return a.y - b end
+    if shape == "ring" and type(c) == "number" then return a.y - c end
+    if shape == "ground_area" then return a.y end
+end
+
+-- Optional shape arguments describe the same sample for cover and debug drawing.
 -- Pass bounds as values so disabled drawing adds no allocation.
 function C.hit_body(instance, overlaps, shape, ...)
     local schedule = instance._hit_schedule
@@ -168,14 +209,22 @@ function C.hit_body(instance, overlaps, shape, ...)
     if ready and body and shape and C.shape_probe then C.shape_probe(body, shape, ...) end
     local hit, entered, left
     if body then hit, entered, left = overlaps(body, ...) end
+    local refused
+    if hit and shape then
+        local top = CrouchCover.current()
+        local bottom = top and shape_bottom(shape, ...)
+        if bottom and bottom >= top then
+            hit, refused = false, true
+        end
+    end
     if not schedule or interval <= 0 then
-        if not hit then return nil end
+        if not hit then return nil, nil, refused end
         instance.next_player_hit_at = interval > 0 and now + interval or math.huge
         return body, 1
     end
     local was_occupied = schedule.occupied
     schedule.occupied = hit == true
-    if not ready or not hit then return nil end
+    if not ready or not hit then return nil, nil, refused end
     due = due or entered or schedule.first
     if left then now = math.min(now, left) end
     if was_occupied == false and now > due then
@@ -271,11 +320,11 @@ function C.resolve_animation_key(boss, key)
     return key
 end
 
-function C.play_resolved_animation(boss, key, loop, force)
+function C.play_resolved_animation(boss, key, loop, force, rate)
     if not (boss and boss.play_animation and key and key ~= "") then
         return
     end
-    boss:play_animation(C.resolve_animation_key(boss, key), loop, force)
+    boss:play_animation(C.resolve_animation_key(boss, key), loop, force, rate)
 end
 
 function C.play_pattern_animation(boss, pattern)

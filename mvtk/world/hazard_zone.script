@@ -7,6 +7,7 @@
 go.property("hazard_id", "")
 go.property("hazard_type", "spikes")          -- "spikes", "lava", etc.
 go.property("damage", 1)                            -- damage per tick
+go.property("enemy_damage_factor", 1)               -- Set only by the combat-death spawner.
 go.property("status_effect", "none") -- none inherits the hazard preset
 go.property("status_duration", -1) -- -1 inherits the effect duration
 go.property("status_chance", 1) -- probability [0,1]
@@ -97,6 +98,13 @@ local function clear_slow(self)
 end
 
 local apply_damage
+local function first_contact(self, target, contact, interval)
+    if apply_damage(self, target) == false then
+        contact.covered, self._cover_waiting = true, true
+    else
+        contact.covered, contact.remaining = nil, interval
+    end
+end
 local arena_visual
 
 local function damage_period(self)
@@ -271,6 +279,16 @@ local function resolve_contact(self)
         self._contact_mode, self._contact_lethal = Contact.effective(mode, lethal, settings), lethal
         self._return_damage = Contact.return_damage(self.return_damage, cfg, settings)
     end
+end
+
+local function covered_hit(self)
+    if not (b2d and b2d.get_body) or self.is_instant_kill or self._fluid
+        or (self.has_trigger_responses and self.damage_interval_value > 0)
+        or not require("mvtk.player.crouch_cover").blocks_fixture("#collision") then return false end
+    local cfg = get_hazard_config(self.hazard_type) or {}
+    if cfg.slow_multiplier and cfg.slow_multiplier < 1 then return false end
+    resolve_contact(self)
+    return self._contact_mode == "damage" and not self._contact_lethal
 end
 
 local function refresh_slow(self)
@@ -538,7 +556,10 @@ function init(self)
             go.get_world_position(), self.zone_width, self.zone_height)
     end
 
-    hazard_log(string.format("Hazard zone initialized: %s (type: %s, damage: %d every %.1fs, enabled: %s)",
+    if self.enemy_damage_factor and self.enemy_damage_factor ~= 1 then
+        self.damage_value = require("mvtk.combat.outgoing_damage").scale(self.damage_value, self.enemy_damage_factor)
+    end
+    hazard_log(string.format("Hazard zone initialized: %s (type: %s, damage: %g every %.1fs, enabled: %s)",
         hstr(self.hazard_id), hstr(self.hazard_type),
         self.damage_value, self.damage_interval_value, tostring(self.is_enabled)))
 end
@@ -656,18 +677,30 @@ function update(self, dt)
     local life, alive = PlayerLife.player_life()
     local interval = damage_period(self)
     for player_url, contact in pairs(self.players_inside) do
-        if contact.life ~= life then contact.life, contact.remaining = life, nil end
+        if contact.life ~= life then contact.life, contact.remaining, contact.covered = life, nil, nil end
         if alive then
             local fresh = contact.remaining == nil
-            if fresh then
-                apply_damage(self, player_url)
-                contact.remaining = interval
-            end
+            if fresh and not contact.covered then first_contact(self, player_url, contact, interval) end
             -- A zero period is the template's single contact burst.
             if interval > 0 then
                 local count = Timers.periodic_deadlines(contact, "remaining", interval, elapsed)
                 for tick = 1, count do apply_damage(self, player_url, fresh or tick > 1) end
             end
+        end
+    end
+end
+
+function late_update(self, dt)
+    if not self._cover_waiting or self._room_hidden or not self.is_enabled or self.is_retracted
+        or (self._lifetime_remaining or 1) <= 0 or Pause.get()
+        or (Pause.scale and Pause.scale() <= 0) then return end
+    local life, alive = PlayerLife.player_life()
+    if not alive then return end
+    self._cover_waiting = nil
+    -- Reconsider rejected entries after physics has delivered this draw's exits.
+    for target, contact in pairs(self.players_inside) do
+        if contact.covered and contact.life == life then
+            first_contact(self, target, contact, damage_period(self))
         end
     end
 end
@@ -696,8 +729,7 @@ function on_message(self, message_id, message, sender)
 
                 -- Immediate first damage tick
                 if alive and not Pause.get() and (not Pause.scale or Pause.scale() > 0) then
-                    apply_damage(self, message.other_id)
-                    contact.remaining = damage_period(self)
+                    first_contact(self, message.other_id, contact, damage_period(self))
                 end
 
             elseif not message.enter then
@@ -731,8 +763,8 @@ function on_message(self, message_id, message, sender)
                 return
             end
 
-            if HazardRegistry.cooldown_ready(self.collision_cooldowns, other_id) then
-                apply_damage(self, other_id)
+            if HazardRegistry.cooldown_ready(self.collision_cooldowns, other_id)
+                and apply_damage(self, other_id) ~= false then
                 HazardRegistry.mark_cooldown(self.collision_cooldowns, other_id, self.damage_interval_value)
             end
         end
@@ -787,6 +819,7 @@ apply_damage = function(self, player_url, quiet)
         hazard_log(string.format("Player has resistance to %s, no damage", hstr(self.hazard_type)))
         return
     end
+    if covered_hit(self) then return false end
     
     -- Apply damage
     local damage_amount = HazardRegistry.amount(self.damage_value, self.is_instant_kill, 9999)
@@ -841,5 +874,5 @@ apply_damage = function(self, player_url, quiet)
         })
     end
     
-    hazard_log(string.format("Applied %d %s damage to player", damage_amount, hstr(self.hazard_type)))
+    hazard_log(string.format("Applied %g %s damage to player", damage_amount, hstr(self.hazard_type)))
 end

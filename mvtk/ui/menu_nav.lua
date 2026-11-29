@@ -79,6 +79,17 @@ for _, stick in ipairs({ "lstick", "rstick" }) do
   end
 end
 
+-- Was this stick direction already pushed before the frame that brought it to this menu? The
+-- input controller follows every stick action whoever receives it, so it knows (plan row
+-- GC-22); nil when it cannot tell (no controller index, another controller).
+local function held_before_menu(id, action, release)
+  local ok, InputCtl = pcall(require, "mvtk.rooms.input_controller")
+  if ok and type(InputCtl) == "table" and InputCtl.stick_held_before then
+    return InputCtl.stick_held_before(id, action, release)
+  end
+  return nil
+end
+
 -- Each menu owns a guard. The injected clock is for tests; runtime time keeps
 -- advancing while gameplay is paused. Never use a gameplay dt for rebound.
 function M.new_guard(settings, clock)
@@ -107,13 +118,23 @@ function M.new_guard(settings, clock)
       active = action.pressed == true or (state and state.active and not action.released) or false
     end
     if not state then
-      state = { unarmed = active and not action.pressed }
+      -- A push that was already under way when the menu opened is the same push, whatever its
+      -- value or flags: it stays ignored until it falls back to the release threshold (plan row
+      -- GC-22, second round). Defold's `pressed` at 0.9 can arrive in the middle of it.
+      -- Fallen to this menu's release threshold in the frame before: let go, for this menu.
+      local known = held_before_menu(id, action, timing.stick_release_threshold)
+      if known ~= nil then
+        state = { unarmed = known }
+        if known and magnitude then active = magnitude > timing.stick_release_threshold end
+      else
+        -- Unknown: the old guess, a first sample past the press point without `pressed`.
+        state = { unarmed = active and not action.pressed, guessed = true }
+      end
       directions[row.name] = state
     end
-    -- Defold sends `pressed` only for a fresh push, near full tilt, never for a
-    -- stick already held: a fast first push whose first sample is past the
-    -- press point is not a stick held at opening.
-    if state.unarmed and action.pressed == true then state.unarmed = false end
+    -- When guessing: Defold sends `pressed` only for a fresh push, near full tilt, never for a
+    -- stick already held, so a fast first push past the press point is not held at opening.
+    if state.unarmed and state.guessed and action.pressed == true then state.unarmed = false end
     state.active = active
     if not active then
       if state.fired then blocked_until[row.opposite] = clock() + timing.stick_rebound_seconds end
@@ -148,6 +169,8 @@ function M.new(settings, clock)
   local guard = M.new_guard(settings, clock)
   function state.input(id, action, suppressed)
     action = action or {}
+    -- A controller connected or removed: nothing held from it repeats on (third round).
+    if M.lifecycle(id) then state.reset(); return nil end
     local pressed, active = guard.input(id, action)
     if suppressed then state.held = {}; return nil end
     local command = M.classify(id, settings)
@@ -156,16 +179,30 @@ function M.new(settings, clock)
     local direction = command == "up" or command == "down" or command == "left" or command == "right"
     if stick then
       if not active then state.held[stick.name] = nil end
+      if state.held[stick.name] then state.held[stick.name].fresh = true end
       if pressed then
-        if direction then state.held[stick.name] = { command = command, time = timing.repeat_delay } end
+        if direction then state.held[stick.name] = { command = command, time = timing.repeat_delay, fresh = true } end
         return command
       end
       return nil -- Native stick repeats must not duplicate the timer.
     end
-    if pressed or (direction and action.repeated) then return command end
+    if pressed then return command end
+    if direction and action.repeated then
+      -- Defold repeats an analog trigger at any positive value. Use its button state.
+      if action.gamepad ~= nil and require("mvtk.rooms.input_controller").trigger_held(id, action) == false then
+        return nil
+      end
+      return command
+    end
   end
   function state.update(dt)
     local out = {}
+    for name, held in pairs(state.held) do
+      -- A held stick is dispatched every frame, before the update. A frame with no sample of it
+      -- means something above took the input (a viewer over the list): no repeat behind it.
+      if not held.fresh then state.held[name] = nil; held = nil end
+      if held then held.fresh = false end
+    end
     for _, held in pairs(state.held) do
       held.time = held.time - dt
       while held.time <= 0 do

@@ -37,6 +37,8 @@ local MSG_PLAY_ONCE = hash("anim.play_once")
 local MSG_SET_FACING= hash("anim.set_facing")
 local MSG_FLASH     = hash("anim.flash")
 local MSG_CONFIGURE_VISUAL = hash("anim.configure_visual")
+local MSG_HOLD = hash("anim.hold")
+local MSG_APPLY_SPRITE_HOLD = hash("anim.apply_sprite_hold")
 
 local H_ANIM_DONE_SPRITE = hash("animation_done")
 local H_ANIM_DONE_SPINE  = hash("spine_animation_done")
@@ -277,14 +279,22 @@ local function spine_play(self, state_hash, opts, generation)
           pcall(SPINE.cancel, self.spine_id, { track = done_track })
         end
         -- State-driven one-shots hold their final frame until the state machine
-        -- requests the next state. Explicit play-once requests return to idle.
+        -- requests the next state. Other one-shots can return to the default.
         if will_fallback then
           self.current_state = nil  -- force re-play
           play(self, to_state_hash(self.default_state or "idle"), { force = true })
         end
       end
     end
-    return pcall(SPINE.play_anim, self.spine_id, spine_anim_hash, playback, options, spine_cb)
+    local ok = pcall(SPINE.play_anim, self.spine_id, spine_anim_hash, playback, options, spine_cb)
+    -- A phase (0..1 of the clip) places a new base-track clip against the
+    -- world. It goes to the model's cursor, which extension-spine 4.9.3 wraps
+    -- into 0..1 and scales by the clip's duration; play_anim's `offset` is a
+    -- time in seconds clamped to the clip (its API page says normalized).
+    if ok and opts and opts.phase ~= nil and (tonumber(opts.track) or 1) == 1 then
+      pcall(go.set, self.spine_id, "cursor", opts.phase)
+    end
+    return ok
   end
 
   return false
@@ -313,6 +323,28 @@ local function sprite_play(self, state_hash, is_initial, playback_rate)
   return true
 end
 
+local function set_base_rate(self, rate)
+  if is_spine(self) then
+    go.set(self.spine_id, "playback_rate", rate, { index = 1 })
+  else
+    go.set(self.sprite_id, "playback_rate", rate)
+  end
+end
+
+local function apply_hold(self)
+  pcall(set_base_rate, self, self._held and 0 or (self._playback_rate or 1))
+end
+
+local function sync_hold(self)
+  if is_spine(self) then
+    apply_hold(self)
+  else
+    -- Defold queues sprite.play_flipbook. Apply the property after any
+    -- already posted plays, which would otherwise overwrite the hold.
+    msg.post("#", MSG_APPLY_SPRITE_HOLD)
+  end
+end
+
 play = function(self, state_hash, opts)
   if not state_hash or state_hash == EMPTY_HASH then
     return
@@ -329,11 +361,7 @@ play = function(self, state_hash, opts)
     -- acceleration stuck on the first animation frame. Spine index 1 changes
     -- only locomotion's base track, leaving attack overlays at authored speed.
     if opts and opts.playback_rate ~= nil and self._playback_rate ~= opts.playback_rate then
-      if is_spine(self) then
-        go.set(self.spine_id, "playback_rate", opts.playback_rate, { index = 1 })
-      else
-        go.set(self.sprite_id, "playback_rate", opts.playback_rate)
-      end
+      if not self._held then set_base_rate(self, opts.playback_rate) end
       self._playback_rate = opts.playback_rate
     end
     -- A player action may start a one-shot immediately, then its state
@@ -398,10 +426,13 @@ play = function(self, state_hash, opts)
       end
     end
   end
+  if self._held and (not is_overlay or not is_spine(self)) then sync_hold(self) end
   -- Event-driven FX hooks for common one-shots
   if not is_overlay then
     if FX and not enemy_crash_enabled("disable_combat_fx") then
-      if state_hash == Names.canon("land") then pcall(FX.on_land, { pos = go.get_position() }) end
+      if state_hash == Names.canon("land") and not (opts and opts.landing_fx_handled) then
+        pcall(FX.on_land, { pos = go.get_position() })
+      end
       if state_hash == Names.canon("dash") then pcall(FX.on_dash, { pos = go.get_position() }) end
     end
   end
@@ -450,6 +481,18 @@ end
 local dispatch_message
 
 function on_message(self, message_id, message, sender)
+  if message_id == MSG_HOLD then
+    local held = message and message.held == true
+    if (self._held == true) ~= held then
+      self._held = held or nil
+      sync_hold(self)
+    end
+    return
+  elseif message_id == MSG_APPLY_SPRITE_HOLD then
+    if not is_spine(self) then apply_hold(self) end
+    return
+  end
+
   -- Player visual configuration is delivered after component init because
   -- Defold does not guarantee component init order. Preserve any init-time
   -- player requests until the sibling Spine URL has been installed.
@@ -476,10 +519,12 @@ function on_message(self, message_id, message, sender)
         track = message and message.track,
         mix_blend = message and message.mix_blend,
         playback_rate = message and message.playback_rate,
-        offset = message and message.offset,
+        phase = message and message.phase,
         overlay = message and message.overlay,
         requested_state = message and message.requested_state,
-        auto_fallback = true,
+        landing_fx_handled = message and message.landing_fx_handled,
+        -- Landing's game-clock hold owns the next base-track request.
+        auto_fallback = not (message and message.hold_last_frame == true),
       }
       play(self, st, opts)
     else
@@ -489,6 +534,7 @@ function on_message(self, message_id, message, sender)
         blend = message and message.blend,
         requested_state = message and message.requested_state,
         playback_rate = message and message.playback_rate,
+        phase = message and message.phase,
         -- Preserve the public controller's legacy SET_STATE fallback unless
         -- the caller identifies itself as a continuously managed state
         -- machine. The player does so to avoid an idle frame/glide when a
@@ -592,7 +638,7 @@ function on_message(self, message_id, message, sender)
     local is_overlay_done = done_track > 1
 
     -- State-driven one-shots hold their final frame. Only explicit
-    -- anim.play_once requests are allowed to replace themselves with idle.
+    -- anim.play_once requests with fallback can return to the default.
     local is_death = self.current_state and self.current_state == DEATH_HASH
     local will_fallback = (not is_overlay_done) and (not is_death) and done_once and auto_fallback
 

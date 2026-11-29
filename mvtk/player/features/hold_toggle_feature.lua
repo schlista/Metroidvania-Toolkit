@@ -22,7 +22,7 @@ local function aim_allowed(self, input)
     local bomb = require("mvtk.core.util").require_config("developer.config.player_actions").bomb
     local bomb_press = bomb and (input.move_y or 0) <= -bomb.down_threshold
         and self._ability_can_use and self._ability_can_use("bomb")
-    return aim.stance and self.grounded and not self._compact_active
+    return aim.stance and self.grounded and not self._swim_attack_set_active and not self._compact_active
         and (self._stun_t or 0) <= 0 and not self._in_climb and not self._on_wall
         and not self._ledge_hanging and not self._ledge_climbing and not self._ledge_kinematic
         and not bomb_press

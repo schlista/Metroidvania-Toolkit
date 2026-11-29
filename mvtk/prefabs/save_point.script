@@ -228,6 +228,8 @@ function on_message(self, message_id, message, sender)
 end
 
 function on_input(self, action_id, action)
+    -- Every reader reports every controller sample, the zero included (plan row GC-21, second round).
+    require("mvtk.rooms.input_controller").note_device(action_id, action)
     if not self._in_range or not action or not action.pressed then
         return
     end

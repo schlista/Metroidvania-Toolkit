@@ -8,6 +8,7 @@ local wind_current = require "hooks.core.bakes.wind_current_bake"
 local ice_floor = require "hooks.core.bakes.ice_floor_bake"
 local pendulum = require "hooks.core.bakes.pendulum_bake"
 local warp_statue = require "hooks.core.bakes.warp_statue_bake"
+local color_orb = require "hooks.core.bakes.color_orb_bake"
 local zip_line = require "hooks.core.bakes.zip_line_bake"
 local breakable_prop = require "hooks.core.bakes.breakable_prop_bake"
 local hazard = require "hooks.core.bakes.hazard_bake"
@@ -24,7 +25,7 @@ local quest_trigger = require "hooks.core.bakes.quest_trigger_bake"
 local countdown_zone = require "hooks.core.bakes.countdown_zone_bake"
 local M = {}
 
-for _, module in ipairs({combat_trial, quest_trigger, countdown_zone, trade_station, encounter, socket, carryable, movement_zone, grapple_point, boss_add_spawner, cutscene, hazard_return_zone, strike_switch, wind_current, ice_floor, pendulum, warp_statue, zip_line, breakable_prop, hazard, water_volume, air_pocket, launch_cannon}) do
+for _, module in ipairs({combat_trial, quest_trigger, countdown_zone, trade_station, encounter, socket, color_orb, carryable, movement_zone, grapple_point, boss_add_spawner, cutscene, hazard_return_zone, strike_switch, wind_current, ice_floor, pendulum, warp_statue, zip_line, breakable_prop, hazard, water_volume, air_pocket, launch_cannon}) do
     for _, object_type in ipairs(module.TYPES) do
         assert(M[object_type] == nil, "duplicate bake type: " .. object_type)
         M[object_type] = module

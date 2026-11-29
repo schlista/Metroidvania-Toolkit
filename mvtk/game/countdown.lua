@@ -159,11 +159,16 @@ function M.attach()
     end)
     Game.register_state_callback(Game.STATE.PLAYING, function(old_state)
         if old_state ~= Game.STATE.LOADING then return end
-        -- A countdown never survives a load, including one saved without block_saves.
-        local state = run
-        if state then teardown(state); failed(state.id, "left") end
-        M.clear_active_flags()
+        M.after_checkpoint_load()
     end)
+end
+
+-- A saved active flag is world state, even if the timer ended before loading.
+-- Checkpoint restarts clear it before presence is evaluated in the new rooms.
+function M.after_checkpoint_load()
+    local state = run
+    if state then teardown(state); failed(state.id, "left") end
+    M.clear_active_flags()
 end
 
 function M.clear_active_flags()

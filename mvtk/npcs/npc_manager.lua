@@ -174,12 +174,24 @@ end
 --- Register NPC game object instance
 -- @param npc_id NPC identifier
 -- @param npc_url Game object URL
-function M.register_instance(npc_id, npc_url)
+function M.register_instance(npc_id, npc_url, presence_managed)
     local npc = active_npcs[npc_id]
     if npc then
         npc.url = npc_url
+        npc.presence_managed = presence_managed
         print(string.format("[NPC_MANAGER] Registered NPC instance: %s", npc_id))
     end
+end
+
+-- A held placement leaves the live registry without deleting the baked target.
+function M.unregister_instance(npc_id, npc_url)
+    local npc = active_npcs[npc_id]
+    if npc and npc.url == npc_url then active_npcs[npc_id] = nil end
+end
+
+local function active_npc(npc_id)
+    local npc = active_npcs[npc_id]
+    if npc and (not npc.presence_managed or not require("mvtk.world.presence_hold").is_held(npc.url)) then return npc end
 end
 
 --- Interact with NPC
@@ -187,7 +199,7 @@ end
 -- @param player_url Player game object URL
 -- @return true if interaction started
 function M.interact(npc_id, player_url, interaction)
-    local npc = active_npcs[npc_id]
+    local npc = active_npc(npc_id)
     if not npc then return false end
 
     -- Recover NPCs that were left busy by older code paths before busy_reason existed.
@@ -215,7 +227,7 @@ end
 -- @param npc_id NPC identifier
 -- @param player_url Player game object URL
 function M.start_dialogue(npc_id, player_url, interaction)
-    local npc = active_npcs[npc_id]
+    local npc = active_npc(npc_id)
     if not npc or not npc.dialogue_id or npc.dialogue_id == "" then
         return false
     end
@@ -237,6 +249,7 @@ function M.start_dialogue(npc_id, player_url, interaction)
             dialogue_id = npc.dialogue_id,
             npc_id = npc_id,
             npc_name = npc.name,
+            presence_managed = npc.presence_managed or nil,
             player_url = player_url,
             interaction_result = interaction and interaction.interaction_result
                 and require("mvtk.game.interaction_result").defer(interaction) or nil,
@@ -271,7 +284,7 @@ end
 -- @param npc_id NPC identifier
 -- @return NPC data or nil
 function M.get_npc(npc_id)
-    return active_npcs[npc_id]
+    return active_npc(npc_id)
 end
 
 --- Get all NPCs

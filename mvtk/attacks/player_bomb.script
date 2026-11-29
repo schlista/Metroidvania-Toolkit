@@ -2,6 +2,7 @@
 local Pause = require "mvtk.core.pause"
 local C = require "mvtk.core.constants"
 local Timers = require "mvtk.player.timers"
+local SpawnBudget = require "mvtk.core.spawn_budget"
 
 go.property("fuse", 0.9)
 go.property("radius", 96.0)
@@ -11,13 +12,15 @@ go.property("attack_type", "bomb")
 go.property("owner", msg.url())
 
 function init(self)
+    self._attack_id = go.get_id()
+    SpawnBudget.enter("runtime_attack", self._attack_id)
     Timers.start_window(self, "remaining", self.fuse > 0 and self.fuse or Timers.REFERENCE_STEP)
     self.exploded = false
     sprite.play_flipbook("#sprite", "player_bomb")
 end
 
 function update(self, dt)
-    if Pause.get() or self.exploded then return end
+    if SpawnBudget.attack_retired(self._attack_id) or Pause.get() or self.exploded then return end
     if not Timers.tick_deadline(self, "remaining", dt) then
         local light = 0.65 + 0.35 * math.abs(math.sin(self.remaining * 30))
         go.set("#sprite", "tint", vmath.vector4(1, light, light, 1))
@@ -36,4 +39,8 @@ function update(self, dt)
     if cfg.sound_explode ~= "" then require("mvtk.audio.audio").sfx(cfg.sound_explode) end
     require("mvtk.core.gamefeel").impact(self.damage, { shake = cfg.camera_shake, player_combat = true })
     go.delete()
+end
+
+function final(self)
+    SpawnBudget.leave("runtime_attack", self._attack_id)
 end

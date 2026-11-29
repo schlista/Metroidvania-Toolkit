@@ -29,16 +29,17 @@
 -- Boss HUD defaults can also live here with `show_health_bar` and
 -- `health_bar_position` ("top" or "bottom"), then be overridden per
 -- boss object in Tiled.
--- Optional attack_pixel_scale sets the framework attack's pixel multiplier
--- (unitless, safe >0..16). Omit it to use the project's tile width / 64.
--- It scales pixel speeds, sizes and knockback; times, angles and damage stay
--- unchanged. Authored charge_* overrides remain absolute world pixels.
+-- Preset movement, reach and contact knockback use pixels at 64 px tiles, multiplied by World scale.
+-- Optional attack_pixel_scale replaces World scale for this boss's reference-pixel values.
+-- Use a positive, unitless factor. Omit it to share the project's World scale.
+-- Size, feet_offset, hurtbox, charge_* tuning and values on a placed Boss or Boss Phase
+-- use world pixels, never multiplied. Times, angles and damage keep their authored units.
 -- A phase can name a moveset from boss_movesets.lua. Every shipped phase
 -- keeps its individual attacks as a fallback if its named moveset is missing
 -- or invalid. To choose the attacks for a placed Boss Phase, leave Moveset
 -- at none and edit its Attacks field. If both fields are empty, the phase
 -- inherits its boss type's moveset and fallback attacks.
--- Optional phase telegraph_scale and cooldown_scale multiply wind-up times and
+-- Optional phase telegraph_scale and cooldown_scale multiply attack warnings and
 -- cooldowns after attack overrides. Omit either to keep the normal timing.
 -- Optional stagger = {threshold = 30, stun_time = 2, damage_mult = 1.5}
 -- enables a pressure knockdown for a preset. Omitted values inherit the
@@ -64,6 +65,26 @@
 -- For example, teleport_anchors = {"left", "right"}. The fallback is
 -- {"near_player", "far_from_player"} and the interval in boss_defaults.lua.
 --
+-- BODY HURTBOX
+-- Optional example for a tall rig:
+--   hurtbox = {bone = "torso", width = 180, height = 320, offset_x = 8, offset_y = 12}
+-- Width and height are required. Offsets default to zero. A positive X offset
+-- goes toward the boss's facing direction and a positive Y offset goes up.
+-- All four values are world pixels, independent of size and world scale.
+-- Sprite bosses and rigs without a bone use the boss origin. For a named Spine
+-- bone, enable Create Go Bones on the Spine model. If the bone is unavailable,
+-- the box follows the boss origin and the game logs one notice for that actor.
+-- This box receives hits and deals contact damage. Ground motion, feet_offset
+-- and arena limits still use the movement body. Omit hurtbox to use the
+-- prefab's one box for hits and contact as usual.
+-- Optional contact settings override boss_defaults.contact one field at a time.
+-- Set during_warning or during_transition to true to allow body hits in that
+-- part of the fight. An attack pattern can set its own warning rule.
+-- stay_rehit sets the fight seconds between body hits in a held touch (0 for
+-- one hit per touch). Set repeat_while_touching to true to use
+-- contact_damage_interval for held touches instead. touch_gap sets the time
+-- apart needed for a new touch. contact_damage_interval also gates new touches.
+--
 -- VISUAL AUTHORING
 -- ============================================================================
 -- The active visual fields are:
@@ -83,11 +104,51 @@
 -- `visual_component` must match a component id that exists on
 -- developer/game/prefabs/boss_runtime.go and is registered in
 -- developer/config/boss_visuals.lua.
+-- On a placed Boss, leave Visual type at "inherit" and Visual component blank
+-- to use these values. Fill in either field to override it for that Boss.
+--
+-- Optional intro_animation names the sprite or Spine entrance clip. A placed
+-- Boss can inherit it, choose "none" to skip it, or name a different clip.
+-- Optional intro_duration holds combat for exactly that many game seconds
+-- from clip start. Leave it out to wait for clip completion, up to the
+-- intro_max_seconds limit in boss_defaults.lua. A missing sprite clip skips it.
+-- intro_replay = "first_attempt" (default) remembers the entrance for this
+-- Boss in the save slot. Use "always" to play it on every attempt. Boss
+-- practice skips the entrance animation for the selected fight.
+--
 -- The shared boss animation contract lives in
 -- developer/config/boss_animations.lua and lets a Spine boss run with this
 -- compact clip list:
 --   idle, move, hit, defend, death, attack_1, attack_2, attack_3,
 --   attack_4, attack_5, and the configured boss phase transition clip
+--
+-- Set death_cleanup_delay in seconds to keep the defeated boss in the room
+-- before removal. The default comes from boss_defaults.lua (defeat_cleanup_delay).
+-- Spine death plays once and holds its last frame until removal. For a sprite
+-- boss, atlas playback decides. Choose Once Forward to play once and hold.
+--
+-- A phase's optional transition.animation uses the same animation contract.
+-- For example, phase_transition resolves to phase. Spine plays the clip once
+-- and holds its last frame until the next animation. For sprite clips, choose
+-- Once Forward in the atlas to get that hold. Omit animation to skip the clip.
+--
+-- Optional clips = {attack_1 = {windup = 0.25}} means the strike in attack_1
+-- comes 0.25 seconds into the clip. Measure from the start of your art to
+-- the moment the swing should hurt, the shot should leave or the move should start.
+-- Leave windup out to start the clip when the attack launches.
+-- Add cues to a clip to play sound effects at its beats. Each entry has
+-- at = seconds from the clip's start, sound = a sound_bank.lua SFX ID, and
+-- optional gain = 0..1. Omit gain to use the sound's normal level.
+-- For example, clips = {attack_1 = {windup = 0.25, cues = {{at = 0.25, sound = "attack_light"}}}}.
+-- The cues follow the clip's warning hold and playback speed.
+-- A separate cues table on the boss type can give intro, phase_change,
+-- stagger and death their own lists in the same format, timed from the event.
+-- For example, cues = {death = {{at = 0, sound = "enemy_death"}}}.
+-- Set transition.cues on a phase to replace phase_change for that phase.
+-- Use an empty list to skip that phase's sounds. Timed cues wait during pause.
+-- Optional warning_animation names the pose to loop before an attack clip
+-- begins, or for the whole warning when the attack has no clip. The project
+-- default is idle. An attack pattern can override the pose or the clip wind-up.
 --
 -- See docs/CREATOR_WORKFLOW.html for the supported Tiled-first boss workflow.
 -- ============================================================================

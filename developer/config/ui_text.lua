@@ -92,6 +92,7 @@ return {
     ["records.category.bestiary"] = "Bestiary",
     ["records.category.guardians"] = "Guardians",
     ["records.category.trials"] = "Trials",
+    ["records.category.colors"] = "Colours",
     ["completion.stats_time_percent"] = "Time: {time}  |  Items held: {count}  |  Completion: {percent}%",
     ["completion.stats_percent_one"] = "Playtime: {minutes} minutes  |  Items held: {count}  |  Completion: {percent}%",
     ["completion.stats_percent_other"] = "Playtime: {minutes} minutes  |  Items held: {count}  |  Completion: {percent}%",
@@ -338,6 +339,8 @@ return {
     ["journal.relics"] = "Relics",
     ["journal.lore"] = "Lore",
     ["journal.records"] = "Records",
+    ["journal.colors"] = "Colours", -- Journal Records section header when a colour has returned.
+    ["journal.color_level"] = "{level} of {max}", -- Current and maximum levels beside each colour name.
     ["journal.goals"] = "Goals",
     ["journal.goals_current"] = "Current",
     ["journal.goals_finished"] = "Finished",
@@ -459,6 +462,8 @@ return {
     ["settings.btn_pause_on_focus_loss_label"] = "Pause when unfocused",
     ["settings.btn_pause_on_controller_disconnect_label"] = "Pause on controller disconnect",
     ["settings.btn_view_fill_label"] = "Wide screens",
+    ["settings.btn_frame_rate_limit_label"] = "Frame rate limit",
+    ["settings.frame_rate_screen"] = "Screen",
     ["settings.btn_brightness_label"] = "Brightness",
     ["settings.restart"] = "Restart",
     ["settings.cancel"] = "Cancel",
@@ -600,6 +605,8 @@ return {
     ["interaction.choose_floor"] = "Choose floor",
     ["interaction.return_checkpoint"] = "Return to checkpoint",
     ["interaction.pick_up"] = "Pick up",
+    ["interaction.set_down"] = "Set down", -- Interact while carrying with no socket in reach.
+    ["interaction.put_in"] = "Put in", -- Interact while carrying beside a socket that takes the object.
     ["interaction.zip_line"] = "Ride",
     ["interaction.unlock_up"] = "Press UP to Unlock",
     ["interaction.cost"] = "{label} ({cost})",
@@ -631,6 +638,11 @@ return {
     ["notice.achievement_unlocked"] = "Achievement unlocked",
     ["notice.extra_unlocked"] = "Extra unlocked",
     ["notice.level_up"] = "Level {level}",
+    ["notice.color_restored"] = "{name} restored ({level} of {max})", -- First level of a colour with more levels to find.
+    ["notice.color_strengthened"] = "{name} deepened ({level} of {max})", -- A colour grows stronger before its last level.
+    ["notice.color_complete"] = "{name} fully restored", -- Last level, including colours with just one level.
+    ["creator.hud_colors"] = "Colour meters", -- Game Settings toggle for the feature HUD.
+    ["creator.hud_colors_help"] = "Show the restoration progress of each colour on screen.", -- Game Settings toggle help.
     ["records.level"] = "Level",
     ["records.total_xp"] = "Total XP",
     ["journal.level"] = "Level",
@@ -704,4 +716,5 @@ return {
     ["crafting.have_item"] = "{name}: {have}/{need}",
     ["crafting.have_money"] = "{have}/{need}",
     ["grants.weapon_tier"] = "{name} tier {tier}",
+    ["grants.color"] = "Restore {name} (+{levels})", -- Colour reward preview. The count is the number of levels granted.
 }

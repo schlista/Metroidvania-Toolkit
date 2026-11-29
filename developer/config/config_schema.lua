@@ -85,8 +85,8 @@ local Schema = {
         fields = { "navigation", "list", "pause_while_open", "books", "controller_disconnect_text" }
     },
     ["default_bindings.lua"] = {
-        desc = "Action defaults and ordered Controls rows. Each keyboard/controller slot reads its whole input list from actions; player/optional control visibility. hold_seconds maps actions to 0.05-5 second tap/hold thresholds. Pad buttons have one owner; Guide and key_r cannot be defaults.",
-        fields = { "inputs", "actions", "remappable", "hold_seconds" }
+        desc = "Action defaults and ordered Controls rows. Each keyboard/controller slot reads its whole input list from actions; player/optional control visibility. hold_seconds maps actions to 0.05-5 second tap/hold thresholds. trigger_press_point and trigger_release_point (0.05-1, release no higher) make LT and RT press at a normal pull and stay held until relaxed below the release point. Pad buttons have one owner; Guide and key_r cannot be defaults.",
+        fields = { "inputs", "actions", "remappable", "hold_seconds", "trigger_press_point", "trigger_release_point" }
     },
     ["player_settings.lua"] = {
         desc = "Player movement/combat tuning. Lantern: ability_id, unscaled world-pixel radius, intensity, flicker fraction and flicker_hz, min_darkness threshold; light colour comes from lighting.lua.",
@@ -105,6 +105,7 @@ local Schema = {
             "gravity_mult", "max_fall_speed", "no_swim_sink_speed",
             "no_swim_horizontal_mult", "surface_jump_out", "surface_jump_band",
             "surface_jump_boost",
+            "respawn", "iframes", "restart_cover_fade", "restart_rebuild_delay", "restart_fade_in",
         }
     },
     ["player_actions.lua"] = {

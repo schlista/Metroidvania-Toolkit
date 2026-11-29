@@ -371,6 +371,7 @@ function M.validate_all_configs()
     { path = "developer.config.quests", schema = Schemas.quests, optional = true },
     { path = "developer.config.goals", schema = Schemas.goals, optional = true },
     { path = "developer.config.countdowns", schema = Schemas.countdowns, optional = true },
+    { path = "developer.config.world_colors", schema = Schemas.world_colors },
     { path = "developer.config.npc_settings", schema = Schemas.npc_settings, optional = true },
     { path = "developer.config.random_drops", schema = Schemas.random_drops, optional = true },
     { path = "developer.config.performance_budgets", schema = Schemas.performance_budgets, optional = true },
@@ -433,7 +434,9 @@ function M.validate_all_configs()
     { path = "developer.config.enemy_defaults", schema = Schemas.enemy_defaults },
     { path = "developer.config.gate_types", schema = Schemas.gate_types, optional = true },
     { path = "developer.config.hazard_types", schema = Schemas.hazard_types, optional = true },
+    { path = "developer.config.swim_settings", schema = Schemas.swim_settings, optional = true },
     { path = "developer.config.movement_zone_types", schema = Schemas.movement_zone_types },
+    { path = "developer.config.interaction", schema = Schemas.interaction },
     { path = "developer.config.carry_settings", schema = Schemas.carry_settings },
     { path = "developer.config.wall_surface_types", schema = Schemas.wall_surface_types },
     { path = "developer.config.secret_settings", schema = Schemas.secret_settings, optional = true },
@@ -573,6 +576,7 @@ function M.validate_quick()
     { path = "developer.config.quests", schema = Schemas.quests, optional = true },
     { path = "developer.config.goals", schema = Schemas.goals, optional = true },
     { path = "developer.config.countdowns", schema = Schemas.countdowns, optional = true },
+    { path = "developer.config.world_colors", schema = Schemas.world_colors },
     { path = "developer.config.npc_settings", schema = Schemas.npc_settings, optional = true },
     { path = "developer.config.random_drops", schema = Schemas.random_drops, optional = true },
     { path = "developer.config.performance_budgets", schema = Schemas.performance_budgets, optional = true },
@@ -600,6 +604,7 @@ function M.validate_quick()
     { path = "developer.config.player_settings", schema = Schemas.player_settings },
     { path = "developer.config.player_actions", schema = Schemas.player_actions },
     { path = "developer.config.default_bindings", schema = Schemas.default_bindings },
+    { path = "developer.config.interaction", schema = Schemas.interaction },
     -- abilities is optional - ability_manager has fallbacks
   }
 

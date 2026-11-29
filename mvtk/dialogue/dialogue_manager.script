@@ -50,6 +50,7 @@ local active_started_at = 0
 local active_acknowledged = false
 local active_dialogue_id = nil
 local active_npc_id = nil
+local active_owner, cancelling_owner
 local active_interaction = nil
 -- Room-exit callbacks run in the room manager's context; they message this
 -- script instead of touching its state. Registered once per Lua state.
@@ -104,6 +105,10 @@ local function start_next()
         return
     end
 
+    if next_entry.owner and require("mvtk.world.presence_hold").is_held(next_entry.owner) then
+        report_interaction(next_entry.interaction_result, false)
+        return start_next()
+    end
     if not dialogue_is_valid(next_entry.dialogue_id) then
         report_interaction(next_entry.interaction_result, false)
         log(string.format("start_next: rejecting malformed sequence '%s'",
@@ -118,6 +123,7 @@ local function start_next()
     active_acknowledged = false
     active_dialogue_id = next_entry.dialogue_id
     active_npc_id = next_entry.npc_id
+    active_owner, cancelling_owner = next_entry.owner, nil
     active_interaction = next_entry.interaction_result
     log(string.format("start_next: posting open_dialogue id='%s' to GUI_URL='%s'",
         tostring(next_entry.dialogue_id), tostring(GUI_URL)))
@@ -130,8 +136,11 @@ local function start_next()
     if not ok then report_active(false) end
 end
 
-local function enqueue(dialogue_id, npc_id, npc_name, interaction)
-    if not dialogue_id then report_interaction(interaction, false); return end
+local function enqueue(dialogue_id, npc_id, npc_name, interaction, sender)
+    if not dialogue_id or (npc_id and sender and require("mvtk.world.presence_hold").is_held(sender)) then
+        report_interaction(interaction, false)
+        return
+    end
 
     -- Retrigger cooldown: drop a duplicate that arrives within the window.
     local last = last_trigger_at[dialogue_id]
@@ -146,6 +155,7 @@ local function enqueue(dialogue_id, npc_id, npc_name, interaction)
         dialogue_id = dialogue_id,
         npc_id = npc_id,
         npc_name = npc_name,
+        owner = npc_id and sender or nil,
         interaction_result = interaction,
     }
     start_next()
@@ -159,6 +169,7 @@ local function force_close(reason)
     active_acknowledged = false
     active_dialogue_id = nil
     active_npc_id = nil
+    active_owner, cancelling_owner = nil, nil
     -- Best-effort GUI close so it does not stay open after a watchdog trip.
     pcall(msg.post, GUI_URL, hash("close_dialogue"), {})
     start_next()
@@ -173,6 +184,7 @@ function init(self)
     now_s = 0
     last_trigger_at = {}
     active_npc_id = nil
+    active_owner, cancelling_owner = nil, nil
     active_interaction = nil
     self_url = msg.url()
     if not room_exit_registered then
@@ -200,12 +212,26 @@ function on_message(self, message_id, message, sender)
             tostring(message and message.dialogue_id), tostring(message and message.npc_id),
             tostring(active), #queue))
         enqueue(message and message.dialogue_id, message and message.npc_id, message and message.npc_name,
-            message and message.interaction_result)
+            message and message.interaction_result, message and message.presence_managed and sender or nil)
         log(string.format("after enqueue: queue_len=%d active=%s", #queue, tostring(active)))
+    elseif message_id == hash("mvtk_cancel_npc_dialogue") then
+        local npc_id = message and message.npc_id
+        for i = #queue, 1, -1 do
+            local entry = queue[i]
+            if entry.npc_id == npc_id and entry.owner == sender then
+                report_interaction(entry.interaction_result, false)
+                table.remove(queue, i)
+            end
+        end
+        if active and active_npc_id == npc_id and active_owner == sender and not cancelling_owner then
+            cancelling_owner = true
+            report_active(false)
+            msg.post(GUI_URL, "close_dialogue")
+        end
     elseif message_id == hash("dialogue_opened") then
         -- Only the sequence this manager posted counts; a cutscene's own
         -- dialogue or a stale reply must not disarm the watchdog.
-        if active and message and message.id ~= nil
+        if active and not cancelling_owner and message and message.id ~= nil
             and tostring(message.id) == tostring(active_dialogue_id) then
             active_acknowledged = true
             report_active(true)
@@ -217,7 +243,8 @@ function on_message(self, message_id, message, sender)
         active_acknowledged = false
         active_dialogue_id = nil
         active_npc_id = nil
-        end_npc_dialogue(message and message.npc_id, "closed")
+        if not cancelling_owner then end_npc_dialogue(message and message.npc_id, "closed") end
+        active_owner, cancelling_owner = nil, nil
         start_next()
     elseif message_id == MSG_ROOM_EXIT then
         for _, entry in ipairs(queue) do report_interaction(entry.interaction_result, false) end

@@ -77,9 +77,19 @@ function M.init()
     parry_count = 0
 end
 
+function M.cancel_if_swimming(swimming)
+    if parry_active and swimming and parry_cfg().while_swimming == false then
+        parry_active = false
+        Timers.clear_window(clocks, "parry")
+        Timers.clear_window(clocks, "perfect")
+    end
+end
+
 --- Update parry system
 -- @param dt Delta time
-function M.update(dt)
+-- @param swimming Whether the player has swim movement
+function M.update(dt, swimming)
+    M.cancel_if_swimming(swimming)
     -- Update parry window
     if parry_active then
         if dt > 0 and not Timers.combat_reference_frame(dt) then reference_trace = false end
@@ -113,7 +123,10 @@ end
 
 --- Attempt to start a parry
 -- @return True if parry started, false if on cooldown
-function M.start_parry()
+function M.start_parry(swimming)
+    if swimming and parry_cfg().while_swimming == false then
+        return false
+    end
     refresh_config()
     if not feature_enabled("parry", true) then
         return false
@@ -199,7 +212,8 @@ function M.attempt_parry(incoming, attacker_url)
         counter_window = counter_enabled and PARRY_COUNTER_WINDOW or 0,
         stun_duration = PARRY_STUN_DURATION,
         reflect = is_perfect and feature_enabled("parry_reflects", false) and attack.reflectable == true and {
-            speed=attack.projectile_speed, visual=attack.projectile_visual, damage=attack_damage,
+            speed=attack.projectile_speed, visual=attack.projectile_visual,
+            damage=attack.reflect_amount or attack_damage,
             damage_mult=attack.reflect_damage_mult, damage_type=attack.damage_type, source_actor=source_actor,
         } or nil,
     }

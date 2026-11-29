@@ -130,7 +130,7 @@ local function close(self, reason)
     msg.post("main:/lore_popup_gui#lore_popup", "close_lore_popup", { preserve_blocked = true })
   end
   local request = self.request
-  self.model, self.reader, self.request = nil, nil, nil
+  self.model, self.reader, self.request, self.viewer_open = nil, nil, nil, nil
   self.nav.reset()
   msg.post(".", "release_input_focus")
   if reason ~= "death" then Pause.set(self.previous_pause); InputCtl.set_blocked(self.previous_blocked) end
@@ -224,7 +224,7 @@ end
 
 function final(self) close(self, "closed") end
 
-function on_message(self, id, message)
+function on_message(self, id, message, sender)
   if id == hash("open_list_menu") then open(self, message)
   elseif id == hash("close_list_menu") and self.model then
     if not message.owner or (self.request.owner and owner_id(message.owner) == owner_id(self.request.owner)) then close(self, message.reason or "closed") end
@@ -235,6 +235,11 @@ function on_message(self, id, message)
   elseif id == hash("lore_popup_closed") and self.model and self.reader then
     self.reader = nil
     visible(self, true); InputCtl.set_blocked(true, "list_menu"); paint(self)
+  elseif id == hash("list_menu_viewer") and self.model and self.request.book == "extras"
+      and self.request.owner and owner_id(sender) == owner_id(self.request.owner) then
+    self.viewer_open = message.open == true
+    -- Stop repeat on the opening frame. On return, the fresh guard checks whether the stick was held.
+    self.nav.reset()
   end
 end
 
@@ -245,7 +250,7 @@ function update(self, dt)
     Viewport.cover(self.nodes.backdrop)
     self._view_revision = view_revision
   end
-  if not self.model or self.reader then return end
+  if not self.model or self.reader or self.viewer_open then return end
   for _, command in ipairs(self.nav.update(dt)) do
     if self.model then apply(self, self.model.command(command)) end
   end
@@ -255,6 +260,7 @@ end
 
 function on_input(self, action_id, action)
   if InputCtl and InputCtl.note_device then InputCtl.note_device(action_id, action) end
+  if self.viewer_open then return true end
   local command
   if self.nav and (not InputCtl.accepts_gamepad or InputCtl.accepts_gamepad(action or {})) then
     command = self.nav.input(action_id, action, not self.model or self.reader ~= nil)

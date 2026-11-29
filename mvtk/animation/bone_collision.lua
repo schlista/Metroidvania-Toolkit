@@ -41,6 +41,27 @@ function M.get_bone_position(spine_url, bone_name)
     return pos
 end
 
+-- World position of a point given in a bone's own space: x along the bone toward its tip, y across it, in
+-- the rig's units. The bone object's world transform carries the bone's rotation and scale and any mirror of
+-- the model, so the point turns and flips with the bone. 0, 0 is the bone's own position. nil when the bone
+-- cannot be read.
+function M.get_bone_point(spine_url, bone_name, x, y)
+    x, y = tonumber(x) or 0, tonumber(y) or 0
+    if x == 0 and y == 0 then return M.get_bone_position(spine_url, bone_name) end
+    if not spine_url or not bone_name then return nil end
+    local ok, result_or_error = pcall(function()
+        local bone_go = spine.get_go(spine_url, bone_name)
+        if not bone_go then return nil end
+        -- This frame's transform: the bone and every parent up to the model's root.
+        go.update_world_transform(bone_go)
+        local point = go.get_world_transform(bone_go) * vmath.vector4(x, y, 0, 1)
+        return vmath.vector3(point.x, point.y, point.z)
+    end)
+    if ok then return result_or_error end
+    print(string.format("[BONE_COLLISION] Error getting bone '%s': %s", tostring(bone_name), tostring(result_or_error)))
+    return nil
+end
+
 -- Check if a point is near a bone (useful for hit detection)
 function M.is_near_bone(spine_url, bone_name, point, radius)
     local bone_pos = M.get_bone_position(spine_url, bone_name)

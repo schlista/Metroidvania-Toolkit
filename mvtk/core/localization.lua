@@ -44,8 +44,11 @@ function M.tr(source)
     return bracket(text)
 end
 
-function M.ui(key)
-    local text = lookup(current, key) or lookup(Config.fallback, key) or English[key] or key
+-- Displays with optional wording can supply an empty fallback. Other
+-- callers keep the key for diagnostics and their own fallback policies.
+function M.ui(key, fallback)
+    local text = lookup(current, key) or lookup(Config.fallback, key) or English[key]
+    if text == nil then text = fallback == nil and key or fallback end
     return bracket(text)
 end
 

@@ -8,6 +8,7 @@ local Util = require "mvtk.core.util"
 local SafeSound = require "mvtk.audio.safe_sound"
 local KeyIds = require "mvtk.core.key_ids"
 local GameEvents = require "mvtk.core.game_events"
+local PresenceHold = require "mvtk.world.presence_hold"
 
 local M = {}
 
@@ -408,6 +409,8 @@ function M.collect(collectible_id, collector_id)
         return false
     end
 
+    if collectible.owner_url and PresenceHold.is_held(collectible.owner_url) then return false end
+
     if M.is_collected(collectible_id) then
         print("[COLLECTIBLE_MANAGER] Already collected:", collectible_id)
         return false
@@ -427,6 +430,7 @@ function M.collect(collectible_id, collector_id)
     if result == false then return false end
     -- Mark as collected (session)
     collected_items[collectible_id] = true
+    if collectible.config.restart_keep_flag then collectible.runtime_collected = true end
     GameEvents.emit("collectible_collected", {
         collectible_id = collectible_id, collectible_type = collectible.type,
         category = collectible.config.category or "", room_id = collectible.room_id or "", respawns = respawns,

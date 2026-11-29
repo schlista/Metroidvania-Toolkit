@@ -3,6 +3,7 @@
 
 local C = require "mvtk.core.constants"
 local Geometry = require "mvtk.combat.attack_geometry"
+local EnemySpeed = require "mvtk.enemies.enemy_speed"
 
 local M = {}
 
@@ -33,7 +34,7 @@ local function shoot_cooldown(self, fallback)
 end
 
 local function projectile_speed(self, fallback)
-  return positive_number(self and self.projectile_speed, fallback)
+  return EnemySpeed.final(self, "projectile_speed", positive_number(self and self.projectile_speed, fallback))
 end
 
 local function enemy_tuning(self, ...)
@@ -42,11 +43,11 @@ local function enemy_tuning(self, ...)
     local key = select(i, ...)
     local value = positive_number(self and self[key], nil)
     if value then
-      return value
+      return value, key
     end
     value = positive_number(config and config[key], nil)
     if value then
-      return value
+      return value, key
     end
   end
   return nil
@@ -68,32 +69,21 @@ local function enemy_nonnegative_tuning(self, ...)
   return nil
 end
 
-local function speed_multiplier(self)
-  local instance_mult = positive_number(self and self._speed_mult, 1.0)
-  local elite_mult = positive_number(self and self._elite_speed_mult, 1.0)
-  return instance_mult * elite_mult
-end
-
 local function movement_speed(self, fallback)
-  return positive_number(self and self.speed, fallback or 80) * speed_multiplier(self)
+  return EnemySpeed.final(self, "speed", positive_number(self and self.speed, fallback or 80))
 end
 
--- Chase speed has one consistent contract across ground, flying, and ghost
--- movement: authored absolute chase speed (or base movement speed) multiplied
--- by chase_speed_mult and the per-instance speed_mult.
 local function effective_chase_speed(self, fallback)
   local config = self and self.enemy_type_config
   local absolute = positive_number(self and self.chase_speed, nil)
     or positive_number(config and config.chase_speed, nil)
     or positive_number(self and self.speed, fallback or 100)
-  local chase_mult = positive_number(self and self._chase_speed_mult, nil)
-    or positive_number(config and config.chase_speed_mult, 1.0)
-  return absolute * chase_mult * speed_multiplier(self)
+  return EnemySpeed.chase(self, absolute, config and config.chase_speed_mult)
 end
 
 local function scaled_movement_tuning(self, ...)
-  local value = enemy_tuning(self, ...)
-  return value and (value * speed_multiplier(self)) or nil
+  local value, key = enemy_tuning(self, ...)
+  return value and EnemySpeed.final(self, key, value) or nil
 end
 
 local function target_within_detection(self, target)
@@ -499,6 +489,7 @@ function M.melee_swipe()
   local swipe_range = 72
   local swipe_height = 56
   local swipe_cooldown = 1.4
+  local covered = false
 
   local function target_in_front(self, target)
     local center = vmath.vector3(
@@ -509,14 +500,15 @@ function M.melee_swipe()
     return Geometry.point_in_box(center, swipe_range * 0.5, swipe_height, target)
   end
 
-  local function finish_swipe(self)
-    swiping = false
-    local target = player_position()
+  local function strike(self, target)
     if target and target_in_front(self, target) and type(self.strike_player) == "function" then
+      if require("mvtk.player.crouch_cover").blocks((self.pos.y or 0) - swipe_height) then
+        return true
+      end
       self.strike_player(self, {
         direction = swipe_dir,
-        damage = enemy_tuning(self, "swipe_damage", "attack_damage", "damage")
-          or positive_number(self.contact_damage, 1),
+        damage = enemy_nonnegative_tuning(self, "swipe_damage", "attack_damage", "damage")
+          or positive_number(self._attack_contact_damage or self.contact_damage, 1),
         knockback = enemy_tuning(self, "swipe_knockback", "knockback_force")
           or positive_number(self.contact_knockback_px, 180),
         knockback_y = enemy_nonnegative_tuning(self, "swipe_knockback_y", "attack_knockback_y") or 80,
@@ -526,6 +518,12 @@ function M.melee_swipe()
         parryable = self.attack_parryable == true,
       })
     end
+    return false
+  end
+
+  local function finish_swipe(self)
+    swiping = false
+    covered = strike(self, player_position())
     cooldown = swipe_cooldown
   end
 
@@ -547,6 +545,9 @@ function M.melee_swipe()
         return
       end
 
+      -- A previously refused swipe can still land while its box overlaps.
+      -- Losing the overlap or starting a later swing retires this retry.
+      if covered then covered = strike(self, player_position()) end
       if cooldown > 0 then
         cooldown = math.max(0, cooldown - dt)
         return
@@ -571,6 +572,7 @@ function M.melee_swipe()
       if windup == nil then windup = 0.25 end
       -- The triggering update is already a planted windup frame.
       windup = math.max(0, windup - dt)
+      covered = false
       swiping = true
       self.vel.x = 0
       self.vel.y = 0
@@ -908,7 +910,7 @@ function M.rain_attack()
         end
         play_attack_anim(self, "attack")
         for i=1,4 do
-          self.spawn_projectile(self, -1 + 0, 0)
+          self.spawn_projectile(self, -1, projectile_speed(self, 300))
         end
         cd = 4.0
       end

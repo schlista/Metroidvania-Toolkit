@@ -1,15 +1,16 @@
 -- Cross-room flag and world pacing checks for Prepare & Check, validation and layout publication.
 return {
     -- Player proportions: Prepare & Check warns without resizing or blocking
-    -- the game. Height means the full standing collider at saved Player size,
-    -- divided by the project's tile height; art and box offsets do not count.
+    -- the game. Height means the full standing collider for a sprite hero or
+    -- the body hurtbox for a Spine hero with bone physics. Both use the saved
+    -- Player Size and are measured in tiles. Art and box offsets do not count.
     player_size = {
         -- Warn below this many tiles (positive; exactly this height is fine).
         min_height_tiles = 1,
         -- Warn above this many tiles (greater than min; equality is fine).
         max_height_tiles = 3,
-        -- Suggested height in tiles, between min and max. The suggested Player
-        -- size rounds down to the field's step, within its accepted range.
+        -- Suggested height in tiles for a sprite hero, between min and max.
+        -- The suggested Player Size rounds down to the field's step and range.
         target_height_tiles = 2,
     },
     flags = {

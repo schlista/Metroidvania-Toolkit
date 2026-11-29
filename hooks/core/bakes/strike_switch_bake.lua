@@ -24,6 +24,9 @@ function M.bake(C, room, obj, obj_type, obj_id, defold_y)
         prop.value = Kit.opt(prop.value)
         props[#props+1] = prop
     end
+    if C.PresenceBake and C.PresenceBake.is_live_appear(C, obj) then
+        props[#props + 1] = C.bool_prop("presence_managed", true)
+    end
     Kit.instance(C, room, obj_id, C.GENERATED_ROOMS_RESOURCE_DIR .. "/" .. name, x, y, props)
     return true
 end

@@ -35,6 +35,27 @@ function M.configure(opts)
   sync_player_position = opts.sync_player_position or sync_player_position
 end
 
+local function play_death_clip(self)
+  self._death_clip_pending = nil
+  anim_once_lock(self, "death", 1.0, { blend = 0.12, allow_movement = false })
+end
+
+-- The death screen (developer/ui/menus/death_menu.gui_script) holds the game
+-- once the body is at rest, so a body that died in the air is seen to fall.
+local function tell_death_screen(id)
+  pcall(msg.post, (C and C.URL and C.URL.DEATH_GUI) or "main:/death_gui#death", id)
+end
+
+-- The body has come to rest: it stops, and a death clip held back while it fell plays now.
+local function come_to_rest(self)
+  self.vy = 0
+  self._death_settled = true
+  if self._death_clip_pending then
+    play_death_clip(self)
+    tell_death_screen(hash("death_body_at_rest"))
+  end
+end
+
 function M.trigger_death(self, reason)
   if self._is_dead then return end
   local ids = {}
@@ -68,7 +89,11 @@ function M.trigger_death(self, reason)
   self._attack = nil  -- Clear any in-progress attack
   AttackExecutor.cancel(self)
   clear_all_movement_contact_hitboxes(self)
-  anim_once_lock(self, "death", 1.0, { blend = 0.12, allow_movement = false })
+  -- A body that dies in the air falls first and plays its death clip where it
+  -- comes to rest (snap_dead_to_ground); played at once, the clip ran out in
+  -- the air and the body dropped already lying down.
+  self._death_clip_pending = not self.grounded or nil
+  if self._death_clip_pending then tell_death_screen(hash("death_body_falling")) else play_death_clip(self) end
   pcall(msg.post, msg.url("main:/mode_hud#mode_hud"), hash("hud_health"), {
     hp = 0,
     hp_max = self.max_health
@@ -83,7 +108,10 @@ function M.trigger_death(self, reason)
 end
 
 function M.snap_dead_to_ground(self, collision)
-  local half_h = self.death_collider_half_height or self.collider_half_height or 60
+  -- A bone-physics hero lies with his soles on the ground (collider_bounds.stand).
+  local Bounds = require "mvtk.player.collider_bounds"
+  local half_h = self.death_collider_half_height
+    or (Bounds.bone_feet(self._bone_physics) and Bounds.stand(self)) or self.collider_half_height or 60
   local adjust = self.foot_floor_adjust or 0
 
   -- Prefer the ground hit we already got from BonePhysics.
@@ -104,9 +132,24 @@ function M.snap_dead_to_ground(self, collision)
       self.pos.y = desired_y
       sync_player_position(self)
     end
-    self.vy = 0
-    self._death_settled = true
+    come_to_rest(self)
+  elseif M.below_room(self) then
+    -- No ground will come: the body fell out of its room's bounds (a pit, the
+    -- void under the world). It rests there instead of falling for ever under
+    -- the death screen's hold.
+    come_to_rest(self)
   end
+end
+
+-- Whether the body's top is below the bottom of the room it is in.
+function M.below_room(self)
+  local Rooms = require "mvtk.map.streaming.room_manager"
+  local room = Rooms.get_current_room and Rooms.get_current_room()
+  local bounds = room and Rooms.get_room_bounds and Rooms.get_room_bounds(room)
+  if not (bounds and tonumber(bounds.min_y) and self.pos) then return false end
+  local Bounds = require "mvtk.player.collider_bounds"
+  local top = Bounds.bone_feet(self._bone_physics) and Bounds.standing_top(self) or (self.collider_half_height or 60)
+  return self.pos.y + top < bounds.min_y
 end
 
 return M

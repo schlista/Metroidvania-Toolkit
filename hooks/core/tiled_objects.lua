@@ -262,6 +262,7 @@ local function infer_object_type(object)
     if present("encounter_wave") then return "encounter_spawn" end
     if present("movement_zone_id") then return "movement_zone" end
     if present("cannon_id") then return "launch_cannon" end
+    if present("orb_id") then return "color_orb" end
     if present("bank_id") then return "bank" end
     if present("altar_id") then return "offering_altar" end
     if present("shop_id") then return "shop" end

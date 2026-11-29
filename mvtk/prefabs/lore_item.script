@@ -30,6 +30,8 @@ go.property("sound_id", "paper_pickup")
 go.property("particle_id", "")
 
 local PU = require "mvtk.prefabs.prefab_utils"
+local PresenceHold = require "mvtk.world.presence_hold"
+local PRESENCE_PARTS = {{url = "#sprite"}, {url = "#co", probe = "mass"}}
 
 local function optional_text(value)
     return PU.optional_id(value) or ""
@@ -177,6 +179,7 @@ local function sync_interaction(self)
     if not im then return end
 
     local should_register = (not self.auto_pickup)
+        and not self._presence_held and not PresenceHold.is_held(".")
         and (not self.prompt_disabled)
         and (not (self.destroyable and self.collected))
         and has_required_flag(self)
@@ -198,6 +201,14 @@ local function sync_interaction(self)
     end
 end
 
+local PRESENCE_HOOKS = {
+    hold = function(self)
+        self.player_in_range = false
+        sync_interaction(self)
+    end,
+    release = sync_interaction,
+}
+
 local function collect(self)
     if not has_required_flag(self) then
         return
@@ -218,6 +229,7 @@ local function collect(self)
             end
         end
         if self.destroyable then
+            self.removed = true
             require("mvtk.tiled.object_presentation").emit("collected", nil, true)
             go.delete()
             return true
@@ -289,6 +301,7 @@ local function apply_props(self, props)
 
     self.collected = is_collected(self)
     if self.collected and self.destroyable then
+        self.removed = true
         require("mvtk.tiled.object_presentation").restore(nil, true)
         go.delete()
         return
@@ -316,6 +329,7 @@ function init(self)
     self.collected = is_collected(self)
 
     if self.collected and self.destroyable then
+        self.removed = true
         require("mvtk.tiled.object_presentation").restore(nil, true)
         go.delete()
         return
@@ -324,12 +338,14 @@ function init(self)
         self.prompt_disabled = true
     end
 
-    sync_interaction(self)
+    PresenceHold.adopt(self, PRESENCE_PARTS, PRESENCE_HOOKS)
+    if not self._presence_held then sync_interaction(self) end
 end
 
 function on_message(self, message_id, message, sender)
+    if self.removed or PresenceHold.on_message(self, message_id, message, PRESENCE_PARTS, PRESENCE_HOOKS) then return end
     if message_id == MSG_TRIGGER_RESPONSE then
-        if message.group ~= PLAYER_GROUP then
+        if (message.other_group or message.group) ~= PLAYER_GROUP then
             return
         end
         if message.enter then
@@ -364,6 +380,7 @@ function on_message(self, message_id, message, sender)
 end
 
 function final(self)
+    if self._presence_held then require("mvtk.core.util").forget_component_states(".") end
     local im = PU.get_interaction()
     if im and im.unregister then
         im.unregister(msg.url())

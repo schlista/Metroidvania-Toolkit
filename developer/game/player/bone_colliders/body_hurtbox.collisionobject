@@ -23,6 +23,7 @@ embedded_collision_shape {
     }
     index: 0
     count: 3
+    id: "body"
   }
   data: 46.45158
   data: 77.4193

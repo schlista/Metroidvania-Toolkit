@@ -49,6 +49,14 @@ function M.rows(data, reason, source, opts)
     local ids = {}
     for id in pairs(data.modules or {}) do ids[id] = true end
     for id in pairs(meta.providers or {}) do ids[id] = true end
+    -- An untouched colour record adds no progress to show in the Saves page.
+    local colors = (data.modules or {}).world_colors
+    if type(colors) == "table" and colors.version == 1 and type(colors.data) == "table" then
+        local key, levels = next(colors.data)
+        if key == "levels" and type(levels) == "table" and next(levels) == nil and next(colors.data, key) == nil then
+            ids.world_colors = nil
+        end
+    end
     for _, id in ipairs(keys(ids)) do
         local entry = (data.modules or {})[id] or (meta.providers or {})[id]
         local retired = opts.is_retired_provider and opts.is_retired_provider(id)

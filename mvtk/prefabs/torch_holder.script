@@ -75,7 +75,9 @@ local function update_interaction(self)
         label = PU.normalize_hash_string(self.label) or DEFAULT_LABEL
     end
 
-    PU.update_interaction_label(require("mvtk.ui.menu_text").default(label, self.lit and "interaction.extinguish" or "interaction.light_torch"))
+    -- A scripted reset can recreate an entry after lighting unregistered it.
+    PU.update_interaction_label(require("mvtk.ui.menu_text").default(label,
+        self.lit and "interaction.extinguish" or "interaction.light_torch"), nil, 0)
 end
 
 local function set_lit(self, lit, silent)

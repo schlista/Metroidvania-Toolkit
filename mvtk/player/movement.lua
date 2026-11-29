@@ -4,7 +4,9 @@
 local Timers = require "mvtk.player.timers"
 local M = {}
 local BonePhysics = require "mvtk.player.bone_physics"
+local ColliderBounds = require "mvtk.player.collider_bounds"
 local HangClimb = require "mvtk.player.hang_climb"
+local StickIntent = require "mvtk.player.stick_intent"
 local ladder_climb_defaults = require("developer.config.player_settings").ladder_climb
 
 local Debug = { global = {}, gameplay = {} }
@@ -234,13 +236,94 @@ local function resume_other_zone(self)
   if key ~= nil then apply_climb_zone(self, key, zone) end
 end
 
+-- Ladders stacked across a vertical door: two ladder zones of one column overlap
+-- a climber at the seam, and the player holds one at a time. The hold went to
+-- whichever zone's enter arrived last. In a game built on the toolkit, on a test world of
+-- two rooms joined by a vertical door (gym_moves7.py ladder, run
+-- moves-ladder-low60), the hero stood under a 2-row lower ladder whose upper
+-- neighbour he already reached into: both zones entered in the same frame, the
+-- upper first, the lower took the hold, and the climb stopped at the lower
+-- ladder's top for good, his body already inside the upper ladder (whose enter
+-- had come and gone). Climbing on from a long lower ladder, the upper zone
+-- entered on the way and took over. In the act, a short lower zone that entered
+-- again took the climb back from the upper one every 7 frames. A zone of the
+-- held ladder's kind now takes the hold from it only when it goes on beyond the
+-- held ladder's end in the way he climbs, and at the held ladder's end the climb
+-- goes on into a zone he is inside that continues it (hand_over below).
+local function zone_ends(zone)
+  local cy, h = tonumber(zone and zone.center_y), tonumber(zone and zone.height) or 0
+  if not cy then return nil end
+  return cy - h * 0.5, cy + h * 0.5
+end
+
+local function held_ends(self)
+  return zone_ends({ center_y = self._climb_center_y, height = self._climb_height })
+end
+
+-- Whether `zone` is the held ladder's column: their widths overlap by more than half the
+-- narrower one. A ladder one tile to the side is another climb, never a hand-over.
+local function same_column(self, zone)
+  local cx, w = tonumber(self._climb_center_x), tonumber(self._climb_width) or 0
+  local zx, zw = tonumber(zone.center_x), tonumber(zone.width) or 0
+  if not (cx and zx) then return false end
+  local narrow = math.min(w, zw)
+  if narrow <= 0 then return math.abs(cx - zx) <= 1 end
+  local overlap = math.min(cx + w * 0.5, zx + zw * 0.5) - math.max(cx - w * 0.5, zx - zw * 0.5)
+  return overlap > narrow * 0.5
+end
+
+-- How far `zone` begins from the held ladder's end in direction `dir` (1 up, -1 down) when it
+-- continues the held ladder at that end: it begins at the end, or overlaps it, or a seam's
+-- width beyond, and goes on past it. nil when it does not.
+local function seam_gap(self, zone, dir)
+  local bottom, top = held_ends(self)
+  local z_bottom, z_top = zone_ends(zone)
+  if not (bottom and z_bottom) or dir == 0 then return nil end
+  local seam = math.max(16, (tonumber(self.collider_half_height) or 60) * 0.5)
+  if dir > 0 then
+    if z_top > top + 1 and z_bottom <= top + seam then return math.abs(z_bottom - top) end
+  elseif z_bottom < bottom - 1 and z_top >= bottom - seam then
+    return math.abs(z_top - bottom)
+  end
+  return nil
+end
+
+-- The held ladder ends here: the nearest ladder of its kind and column that the torso is
+-- inside and that continues it at this end takes the climb on. True when one did. The caller
+-- has already let a floor he can top out on win (limit_climb_velocity). It took the zone that
+-- went on furthest, of any column, which could pass a ladder he was meant to climb next or the
+-- floor beside it (Codex's review of the movement fixes, findings 4 and 5).
+local function hand_over(self, dir)
+  local axis = self._climb_axis or "vertical"
+  if axis ~= "vertical" or not self._climb_zones then return false end
+  local best_key, best, best_gap
+  for key, zone in pairs(self._climb_zones) do
+    if key ~= self._climb_zone_key and (zone.climb_axis or "vertical") == axis and same_column(self, zone) then
+      local gap = seam_gap(self, zone, dir)
+      if gap and (not best_gap or gap < best_gap) then best_key, best, best_gap = key, zone, gap end
+    end
+  end
+  if not best then return false end
+  M.climb_log(self, "hand_over from=%s to=%s dir=%d", tostring(self._climb_ladder_id), tostring(best.ladder_id), dir)
+  apply_climb_zone(self, best_key, best)
+  return true
+end
+
+-- The way out of the held ladder: up when the root is above its centre.
+local function held_exit_dir(self)
+  local center = tonumber(self._climb_center_y)
+  if not center then return 0 end
+  return (self.pos and self.pos.y or center) < center and -1 or 1
+end
+
 function M.enter_climb_zone(self, message)
   message = message or {}
   local key = zone_key(message) or "zone"
   self._climb_zones = self._climb_zones or {}
   self._climb_zones[key] = message
-  if self._in_climb and self._climb_zone_key ~= nil and self._climb_zone_key ~= key
-    and (message.climb_axis or "vertical") ~= (self._climb_axis or "vertical") then
+  if self._in_climb and self._climb_zone_key ~= nil and self._climb_zone_key ~= key then
+    -- While he climbs, another zone waits: a ladder of the held kind takes the climb on only
+    -- at the held ladder's end (hand_over).
     M.climb_log(self, "enter_zone_waits ladder=%s holding=%s",
       tostring(message.ladder_id), tostring(self._climb_ladder_id))
     return
@@ -270,6 +353,8 @@ function M.exit_climb_zone(self, message)
       return
     end
   end
+  -- Climbing down out of the held trigger past its reach is the held ladder's end as well.
+  if self._in_climb and hand_over(self, held_exit_dir(self)) then return end
   M.climb_log(self, "exit_zone_detach")
   self._in_climb_zone = false
   self._in_climb = false
@@ -279,7 +364,9 @@ function M.exit_climb_zone(self, message)
 end
 
 -- The climber moved past the held zone's grab reach after leaving its trigger.
+-- A ladder of its kind he is inside that goes on that way takes the climb on.
 function M.leave_climb_bounds(self)
+  if hand_over(self, held_exit_dir(self)) then return end
   self._in_climb = false
   clear_climb_attachment(self)
   resume_other_zone(self)
@@ -289,8 +376,20 @@ end
 -- still inside: dropping off a bar's end into the ladder beside it, then Up.
 -- The table only holds zones whose exit has not arrived.
 function M.refresh_climb_zone(self)
+  HangClimb.forget_let_go(self)
   if self._in_climb or self._in_climb_zone then return end
   resume_other_zone(self)
+end
+
+-- The player takes hold of a ladder, mesh or bar. Climbing ends the jump that reached it: its
+-- Extended Jump, still on when Jump was held through the catch, added its apex bonus (963 px/s for
+-- a Spine hero) the frame a hang bar was let go with Jump and threw him back up into it.
+function M.start_climb(self)
+  self._in_climb = true
+  self._wall_jump_steering = nil
+  self._extended_jump_active = false
+  self._extended_jump_hold_time, self._extended_jump_hang_time = 0, 0
+  self._extended_jump_bonus_applied = false
 end
 
 -- Teleports and respawns forget every zone, as they already drop the held one.
@@ -324,6 +423,20 @@ function M.climb_horizontal_input(input)
   return move_x
 end
 
+-- The player's frame copy of the input, as player.script hands it to every rule:
+-- first what the stick asks for by the way it points (stick_intent.lua: a lean
+-- within a sector of up, down, left or right is not a second direction), then the
+-- ladder's own sideways policy below.
+function M.filter_input(self, input)
+  StickIntent.apply(self, input)
+  -- A Jump or Dash press reads the stick here, after the stick rule and before the
+  -- ladder's sideways filter (player_state.lua press_input): airborne beside a
+  -- ladder he does not hold, the stick at (0.6, 0.8) with Dash dashed straight up
+  -- when the press read the ladder-filtered axes (plan row GC-24, second round).
+  if input then input.press_move_x, input.press_move_y = input.move_x, input.move_y end
+  M.filter_climb_input(self, input)
+end
+
 -- Filter the player's frame copy, including airborne/grounded zone overlaps.
 -- Otherwise a rejected top grab can still turn or move on sideways stick wobble.
 function M.filter_climb_input(self, input)
@@ -343,7 +456,7 @@ end
 -- jumping or falling onto its landing. Down still attaches to climb back down.
 function M.can_enter_climb(self, input)
   if self._pound_active or self._compact_active then return false end
-  if self._climb_axis == "hang" then return not self.grounded end
+  if self._climb_axis == "hang" then return not self.grounded and HangClimb.may_catch(self) end
   local move_y = input and (input.move_y or 0) or 0
   if math.abs(move_y) <= 0.25 then return false end
   -- A stick pushed mostly sideways is walking past the ladder, not grabbing it.
@@ -354,12 +467,12 @@ function M.can_enter_climb(self, input)
   -- Down while standing at the ladder's foot has nowhere to climb to.
   if move_y < 0 and self.grounded and self._climb_center_y then
     local half_height = tonumber(self.collider_half_height) or 60
-    local feet_y = self.pos.y - half_height + (self.foot_floor_adjust or 0)
+    local feet_y = self.pos.y - ColliderBounds.stand(self) + (self.foot_floor_adjust or 0)
     local bottom_y = self._climb_center_y - (self._climb_height or 0) * 0.5
     if feet_y <= bottom_y + climb_top_margin(half_height) then return false end
   end
   if move_y > 0 and self._climb_center_y then
-    local feet_y = self.pos.y - (self.collider_half_height or 60) + (self.foot_floor_adjust or 0)
+    local feet_y = self.pos.y - ColliderBounds.stand(self) + (self.foot_floor_adjust or 0)
     local top_y = self._climb_center_y + (self._climb_height or 0) * 0.5
     local top_margin = math.max(24, (self.collider_half_height or 60) * 0.4)
     if feet_y >= top_y - top_margin - 2 then return false end
@@ -390,12 +503,11 @@ local function passing_platform_support(self, target_x, min_y, max_y, z)
   local ok, exists = pcall(go.exists, url)
   if not (ok and exists) then return nil end
   local ctx = self._bone_physics
-  local half_height = tonumber(self.collider_half_height) or 60
   local up = vmath.vector3(0, 1, 0)
   local surface = vmath.vector3(target_x, top, z)
   local group = SurfaceClassifier and SurfaceClassifier.GROUPS and SurfaceClassifier.GROUPS.PLATFORM
   return {
-    position = vmath.vector3(target_x, top + half_height - ((ctx and ctx.foot_floor_adjust) or 0), z),
+    position = vmath.vector3(target_x, top + ColliderBounds.stand(self) - ((ctx and ctx.foot_floor_adjust) or 0), z),
     collision = { grounded = true, ground_normal = up, ground_hit = surface, ground_group = group, wall_contact = 0 },
     hit = { position = surface, normal = up, group = group },
     one_way = url,
@@ -407,10 +519,9 @@ end
 local function probe_climb_top_support(self, pos, target_x, min_y, max_y, hands_y)
   local ctx = self._bone_physics
   if not ctx then return nil end
-  local half_height = tonumber(self.collider_half_height) or 60
   local half_width = tonumber(self.collider_half_width) or 30
   local floor_adjust = ctx.foot_floor_adjust or 0
-  local target = vmath.vector3(target_x, max_y + half_height - floor_adjust, pos.z or 0)
+  local target = vmath.vector3(target_x, max_y + ColliderBounds.stand(self) - floor_adjust, pos.z or 0)
   local support = BonePhysics.probe_ledge_support(self, target, pos, {
     min_surface_y = min_y,
   }) or passing_platform_support(self, target_x, min_y, max_y, pos.z or 0)
@@ -477,7 +588,8 @@ local function detect_climb_top_out(self, input, support_only, probe_position)
       -- Step down onto a floor up to one top margin below the feet: the top
       -- stop can leave the feet a little above a ledge the ladder climbs
       -- through (Stage 9 A48). Hang/mesh limits remain unchanged.
-      min_y = ordinary_ladder and (pos.y - half_height + floor_adjust - top_margin) or (ladder_top - top_margin),
+      min_y = ordinary_ladder and (pos.y - ColliderBounds.stand(self) + floor_adjust - top_margin)
+        or (ladder_top - top_margin),
       max_y = ordinary_ladder and hands_y or (ladder_top + top_margin),
     }
   end
@@ -527,8 +639,9 @@ function M.detect_climb_bottom_out(self, input, prev_pos)
   end
 
   local half_height = tonumber(self.collider_half_height) or 60
-  local prev_feet_y = (prev_pos.y or 0) - half_height
-  local feet_y = (self.pos.y or 0) - half_height
+  local stand = ColliderBounds.stand(self)
+  local prev_feet_y = (prev_pos.y or 0) - stand
+  local feet_y = (self.pos.y or 0) - stand
   local ladder_bottom = center_y - (ladder_height * 0.5)
   if feet_y >= prev_feet_y then
     return false, nil, nil
@@ -564,7 +677,8 @@ function M.detect_climb_bottom_out(self, input, prev_pos)
   end
   local clearance = 2
   if prev_feet_y >= (surface_y - clearance) and feet_y <= (surface_y + clearance) then
-    return true, surface_y, best_hit.group
+    -- The fourth result is the landing root: the feet on the floor.
+    return true, surface_y, best_hit.group, surface_y + stand
   end
   return false, nil, nil
 end
@@ -584,12 +698,12 @@ function M.limit_climb_velocity(self, dt)
       self.pos.y + self.vy * dt, self.pos.z or 0)
     -- Without a safe side floor, retain the hands-one-margin-above-top stop.
     local stop_y = top + margin - hands
+    local floor_stop
     if self._climb_pass_through_top and target.y + hands >= top - margin then
       local center_x = M.climb_snap_x(self)
       if center_x then
         local reach = (tonumber(self._climb_width) or 0) * 0.5
           + (tonumber(self.collider_half_width) or 30) + 1
-        local floor_stop
         for _, side in ipairs({ -1, 1 }) do
           local support = probe_climb_top_support(self, target, center_x + side * reach,
             top - half_height * 2, top + margin)
@@ -606,8 +720,10 @@ function M.limit_climb_velocity(self, dt)
     -- the ladder. Let Up reach it; the normal detector still requires the
     -- hands to reach its surface before exiting. The existing pass-through
     -- flag also requires enough Up intent to choose that centered exit.
+    -- A floor he can top out on, centred or beside the ladder, wins over a ladder above.
     if target.y > stop_y and not (self._climb_top_pass_active == true
-      and detect_climb_top_out(self, { move_y = 1 }, true, target)) then
+      and detect_climb_top_out(self, { move_y = 1 }, true, target))
+      and (floor_stop or not hand_over(self, 1)) then
       self.vy = math.max(0, (stop_y - self.pos.y) / dt)
     end
   end
@@ -718,7 +834,7 @@ function M.apply_force_falling(self, message)
     ctx.last_ground_group = nil
     ctx.last_ground_normal = nil
     ctx.stable_ground_y = nil
-    ctx.missed_ground_frames = 0
+    ctx.missed_ground_time = 0
   end
 end
 

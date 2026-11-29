@@ -432,7 +432,7 @@ local function position_at(self, phase, duration)
 end
 
 local function cancel_boarding_preview(self)
-    if self.boarding_origin then
+    if self.boarding_origin and not self._room_hidden then
         move_to(self, self.boarding_origin)
         self.boarding_origin = nil
     end
@@ -480,7 +480,7 @@ local function request_start(self)
             end
         end)
         self.start_timer = handle
-    else
+    elseif self.enabled and self.trigger_armed ~= false then
         start_motion(self)
     end
 end
@@ -998,6 +998,21 @@ local function copy_tiles_from_room(self)
     return tiles_copied > 0
 end
 
+local function try_copy_tiles(self, retry)
+    if self._room_hidden then
+        self.deferred_tile_copy = retry
+        return
+    end
+    self.tiles_initialized = copy_tiles_from_room(self)
+    self.tiles_ready = self.tiles_initialized
+    if not self.tiles_initialized and not retry then
+        timer.delay(0.5, false, function() try_copy_tiles(self, true) end)
+    elseif retry then
+        print(self.tiles_initialized and "[TILE_PLATFORM] Tile copy succeeded on retry"
+            or "[TILE_PLATFORM] ERROR: Tile copy failed after retry")
+    end
+end
+
 function init(self)
     self.start = go.get_position()
     self.spawn_pos = v3(self.start)
@@ -1114,24 +1129,7 @@ function init(self)
     TileTransfer.clear_tilemap_layer(self.platform_tilemap_url, hash("solid"))
 
     -- Delay tile copying to ensure room tilemap is loaded
-    timer.delay(0.1, false, function()
-        local success = copy_tiles_from_room(self)
-        self.tiles_initialized = success
-        self.tiles_ready = success
-        if not success then
-            -- Retry once more with a longer delay
-            timer.delay(0.5, false, function()
-                success = copy_tiles_from_room(self)
-                self.tiles_initialized = success
-                self.tiles_ready = success
-                if success then
-                    print("[TILE_PLATFORM] Tile copy succeeded on retry")
-                else
-                    print("[TILE_PLATFORM] ERROR: Tile copy failed after retry")
-                end
-            end)
-        end
-    end)
+    timer.delay(0.1, false, function() try_copy_tiles(self, false) end)
 end
 
 function final(self)
@@ -1144,11 +1142,23 @@ end
 function update(self, dt)
     local scale = Timers.world_scale(dt, Pause)
     local timer_dt = Timers.world_delta(dt, scale)
-    Timers.tick_native(self, dt, scale)
+    if self._room_hidden then
+        Timeline.age_wait(self, timer_dt, scale)
+        return
+    end
+    if not self.pending_start then cancel_boarding_preview(self) end
+    if self.deferred_tile_copy ~= nil then
+        local retry = self.deferred_tile_copy
+        self.deferred_tile_copy = nil
+        try_copy_tiles(self, retry)
+    end
+    if self.trigger_armed ~= false then
+        Timers.tick_native(self, dt, scale)
+    end
     -- The saved boarding callback ran before this reference movement update.
     dt = self.boarding_travel or dt
     self.boarding_travel = nil
-    if self._room_hidden or (self.vehicle_driver and self.vehicle_driver.paused()) then
+    if self.vehicle_driver and self.vehicle_driver.paused() then
         Timeline.age_wait(self, timer_dt, scale)
         return
     end
@@ -1225,6 +1235,7 @@ function on_message(self, message_id, message, sender)
         return
     end
     if message_id == hash("trigger_response") then
+        if self._room_hidden and message.enter then return end
         local entity = message.other_id or sender
         local other_group = message.other_group or message.group
         if other_group == C.GROUPS.PLAYER or other_group == C.GROUPS.ENEMY then

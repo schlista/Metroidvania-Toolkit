@@ -14,6 +14,7 @@ go.property("color_b", -1.0)
 go.property("color_a", -1.0)
 go.property("managed", false)
 go.property("neutral", false)
+go.property("true_color_material", resource.material("/mvtk/render/materials/boss_indicator_true_color.material"))
 
 function init(self)
     self.elapsed = 0
@@ -22,7 +23,7 @@ function init(self)
     self.ring = shape == "ring"
     -- Cones use a rectangular direction cue. Neither texture is a sector.
     Indicator.setup(shape, self.size_x, self.size_y)
-    Indicator.set_look(self, self.neutral and "neutral" or "warning")
+    Indicator.init_look(self, self.neutral and "neutral" or "warning")
 end
 
 function update(self, dt)

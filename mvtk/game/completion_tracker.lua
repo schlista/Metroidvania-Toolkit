@@ -5,7 +5,7 @@ local config, settings_revision, cache
 local previous, initialized
 local starting=true
 local builtins = {upgrades=true,bosses=true,map=true,secrets=true,chests=true,
-    collection=true,quests=true,bestiary=true,guardians=true,trials=true}
+    collection=true,quests=true,bestiary=true,guardians=true,trials=true,colors=true}
 
 function M.settings()
     local Runtime = require "developer.config.runtime_settings"
@@ -41,6 +41,9 @@ local function progress(id,rule,Census,entries)
         return found,total
     elseif id=="bestiary" then
         return require("mvtk.game.bestiary").progress(entries)
+    elseif id=="colors" then
+        local totals=Census.totals({kind="color_orb"})
+        return totals.found,totals.total
     elseif id=="guardians" or id=="trials" then
         local found,total=0,0
         for _,entry in ipairs(entries) do
@@ -70,7 +73,9 @@ local function current()
         local sum,weights=0,0
         for id,rule in pairs(cfg.categories or {}) do
             local found,total=progress(id,rule,Census,entries)
-            rows[#rows+1]={id=id,found=found,total=total,weight=rule.weight,order=rule.order or 0}
+            if id~="colors" or total>0 then
+                rows[#rows+1]={id=id,found=found,total=total,weight=rule.weight,order=rule.order or 0}
+            end
             if rule.weight>0 and total>0 then sum=sum+rule.weight*found/total; weights=weights+rule.weight end
         end
         table.sort(rows,function(a,b) if a.order~=b.order then return a.order<b.order end; return a.id<b.id end)
@@ -104,8 +109,11 @@ function M.section()
                 local rule=M.settings().categories[row.id]
                 local label=builtins[row.id] and {key="records.category."..row.id}
                     or (type(rule.label)=="string" and rule.label:find("%S") and rule.label or {key="list.missing_name"})
-                rows[#rows+1]={label=label,value={forms={one="journal.progress_one",other="journal.progress_other"},
-                    count=row.total,params={found=row.found,total=row.total}}}
+                if row.id == "colors" then label.omit_if_missing = true end
+                if row.id ~= "colors" or require("mvtk.core.localization").ui(label.key, "") ~= "" then
+                    rows[#rows+1]={label=label,value={forms={one="journal.progress_one",other="journal.progress_other"},
+                        count=row.total,params={found=row.found,total=row.total}}}
+                end
             end
             return rows
         end}
@@ -150,9 +158,17 @@ Events.on("trial_completed",function()
     local cfg=M.settings()
     if cfg.enabled==true and weighted(cfg,"trials") then changed() end
 end)
--- Placed Lore Items publish their collected flag, rather than a collectible fact.
+local function colors_changed()
+    local cfg=M.settings()
+    if cfg.enabled==true and weighted(cfg,"colors") then changed() end
+end
+Events.on("color_level_changed",colors_changed)
+-- Lore Items and Color Orbs publish collection as a saved flag. An orb can be
+-- taken at the channel cap without publishing a level change.
 Events.on("flag_set",function(event)
-    if type(event.flag)~="string" or event.flag:sub(1,#"collected_lore_")~="collected_lore_" then return end
+    if type(event.flag)~="string" then return end
+    if event.flag:sub(1,#"color_orb_taken_")=="color_orb_taken_" then colors_changed(); return end
+    if event.flag:sub(1,#"collected_lore_")~="collected_lore_" then return end
     local cfg=M.settings()
     if cfg.enabled~=true then return end
     for _,rule in pairs(cfg.categories or {}) do

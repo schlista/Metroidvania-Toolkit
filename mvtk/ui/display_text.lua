@@ -14,7 +14,7 @@ function M.render(text, opts)
 end
 
 function M.ui(key, params, opts)
-  return InputPrompts.expand(Localization.format(Localization.ui(key), params), opts)
+  return InputPrompts.expand(Localization.format(Localization.ui(key, opts and opts.missing_ui), params), opts)
 end
 
 function M.revision()

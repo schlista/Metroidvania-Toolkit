@@ -15,10 +15,12 @@ local Util = require "mvtk.core.util"
 local KeyIds = require "mvtk.core.key_ids"
 local PU = require "mvtk.prefabs.prefab_utils"
 local RewardDrops = require "mvtk.collectibles.reward_drops"
+local PresenceHold = require "mvtk.world.presence_hold"
 local ObjectArt = Util.require_module("developer.config.object_art") or {}
 
 -- InteractionManager loaded lazily in init() to avoid module load order issues
 local InteractionManager = nil
+local PRESENCE_PARTS = {{url = "#sprite"}, {url = "#collision", probe = "mass"}}
 
 -- Properties - authored identifiers and names are text
 go.property("chest_id", "")
@@ -100,6 +102,25 @@ end
 
 local Inventory = Util.require_module("mvtk.core.inventory")
 
+local function show_chest(self)
+    local state = self.opened and "open" or (self.is_locked and "locked" or "closed")
+    set_chest_sprite(self, state)
+    if self.opened or not InteractionManager then return end
+    InteractionManager.register(msg.url(), {
+        reports_result = true,
+        label = {key=self.is_locked and "interaction.open_locked" or "interaction.open"},
+        -- Use developer/config/interaction.lua's shared default range.
+        priority = 10,
+    })
+end
+
+local PRESENCE_HOOKS = {
+    hold = function()
+        if InteractionManager then InteractionManager.unregister(msg.url()) end
+    end,
+    release = show_chest,
+}
+
 -----------------------------------------------------------
 -- Local Helper Functions (order: spawn_loot → open_chest → attempt_open)
 -----------------------------------------------------------
@@ -129,7 +150,9 @@ local function spawn_loot(self)
     -- Real pickups from the room collectible factory (see reward_drops.lua).
     -- Stable ids ("chest_<id>_loot_<n>") keep collected loot from respawning.
     local drops = RewardDrops.plan(loot_items(self), CollectibleTypes, "chest_" .. tostring(self.chest_id_key) .. "_loot_")
-    local created = RewardDrops.spawn(drops, go.get_position())
+    local created = RewardDrops.spawn(drops, go.get_position(), {config = {
+        restart_drop = true, restart_keep_flag = self.is_single_use and ChestState.key(self.chest_id) or nil,
+    }})
     chest_log(string.format("Chest %s dropped %d pickup(s)", tostring(self.chest_id_key), created))
 end
 
@@ -237,40 +260,10 @@ function init(self)
     self.is_locked = self.locked or false
     self.is_single_use = self.single_use ~= false -- default true
 
-    -- Check if already opened (persistent) using hex key
-    if self.is_single_use then
-        local flag_name = ChestState.key(self.chest_id)
-        if Flags.has(flag_name) then
-            self.opened = true
-            -- Show opened sprite
-            set_chest_sprite(self, "open")
-            chest_log(string.format("Chest %s already opened", self.chest_id_key))
-            return
-        end
-    end
-
-    -- Show closed (locked or unlocked) sprite
-    if self.is_locked then
-        set_chest_sprite(self, "locked")
-    else
-        set_chest_sprite(self, "closed")
-    end
-
-    -- Register with InteractionManager so player can interact by pressing interact button
-    if InteractionManager then
-        local label = {key=self.is_locked and "interaction.open_locked" or "interaction.open"}
-        local my_url = msg.url()
-        print(string.format("[CHEST] Registering with InteractionManager: url=%s, label=%s", tostring(my_url), tostring(label)))
-        InteractionManager.register(my_url, {
-            reports_result = true,
-            label = label,
-            -- Use developer/config/interaction.lua's shared default range.
-            priority = 10
-        })
-        print(string.format("[CHEST] Registration complete for %s", self.chest_id_key))
-    else
-        print("[CHEST] WARNING: InteractionManager not loaded!")
-    end
+    -- An opened chest still has artwork but never needs to spawn its loot again.
+    self.opened = self.is_single_use and Flags.has(ChestState.key(self.chest_id))
+    PresenceHold.adopt(self, PRESENCE_PARTS, PRESENCE_HOOKS)
+    if not self._presence_held then show_chest(self) end
 
     local pos = go.get_position()
     print(string.format("[CHEST] Chest initialized: id=%s, locked=%s, pos=(%.1f, %.1f)",
@@ -278,6 +271,7 @@ function init(self)
 end
 
 function final(self)
+    if self._presence_held then Util.forget_component_states(".") end
     -- Unregister from InteractionManager on cleanup
     if InteractionManager then
         InteractionManager.unregister(msg.url())
@@ -285,6 +279,7 @@ function final(self)
 end
 
 function on_message(self, message_id, message, sender)
+    if PresenceHold.on_message(self, message_id, message, PRESENCE_PARTS, PRESENCE_HOOKS) then return end
     -- Skip collision_response messages - we only care about trigger_response
     if message_id == hash("collision_response") then
         return

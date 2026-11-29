@@ -6,9 +6,68 @@
 -- the room manager's collectible factory, exactly like enemy drops.
 local M = {}
 local Settings = require "developer.config.reward_drop_settings"
+-- The manager loads random_drops, which uses this module to create pickups.
+local COLLECTIBLES_MODULE = "mvtk.collectibles.collectible_manager"
 
 M.FACTORY_URL = "main:/room_manager#collectible_factory"
 M.SPACING = Settings.spacing
+local coins = {}
+
+function M.track_coin(id, defeat_flag)
+    -- The enemy has the source key and the coin script owns finalization.
+    -- Either can reach the registry first.
+    local coin = coins[id]
+    if not coin then
+        coin = {id = id}
+        coins[id] = coin
+    end
+    if defeat_flag then coin.enemy_defeat_flag = defeat_flag end
+    return coin
+end
+
+function M.forget_coin(coin)
+    if coin and coins[coin.id] == coin then coins[coin.id] = nil end
+end
+
+local function create_pickup(url, pos, kind, id, value)
+    return pcall(factory.create, url, pos, nil, {
+        collectible_type = kind, collectible_id = id, amount = value,
+    }, 1)
+end
+
+-- Keep a live enemy drop if the loaded defeat flag keeps its source dormant.
+-- Chest flags can also reissue an owed pickup because they use stable IDs.
+function M.restore_from_save(restored_flags)
+    local Collectibles = require(COLLECTIBLES_MODULE)
+    local Flags = require "mvtk.core.flags"
+    restored_flags = restored_flags or {}
+    for id, collectible in pairs(Collectibles.get_all_collectibles()) do
+        local config = collectible.config
+        if config and config.restart_drop then
+            local instance = collectible.runtime_instance or collectible.owner_url
+            if config.restart_keep_flag and Flags.has(config.restart_keep_flag) and not Collectibles.is_collected(id) then
+                if collectible.runtime_collected or not instance or not go.exists(instance) then
+                    local ok, created = create_pickup(config.factory_url or M.FACTORY_URL,
+                        collectible.position, collectible.type, id, config.value)
+                    if ok and created then
+                        collectible.runtime_instance = created
+                        collectible.runtime_collected = nil
+                    end
+                end
+            elseif not (restored_flags[config.enemy_defeat_flag] and not Collectibles.is_collected(id)
+                    and instance and go.exists(instance)) then
+                Collectibles.unregister_collectible(id)
+                if instance and go.exists(instance) then go.delete(instance) end
+            end
+        end
+    end
+    for id, coin in pairs(coins) do
+        if not coin.retired and not restored_flags[coin.enemy_defeat_flag] then
+            coin.retired = true
+            if go.exists(id) then go.delete(id) end
+        end
+    end
+end
 
 --- A new pickup id for an enemy's drop: the id of one drop, or with "_" the
 -- prefix of a planned set. Bumps the enemy's self._drop_counter and hashes
@@ -61,7 +120,7 @@ end
 -- Returns the number of pickups created.
 function M.spawn(drops, origin, opts)
     opts = opts or {}
-    local ok_mgr, CollectibleManager = pcall(require, "mvtk.collectibles.collectible_manager")
+    local ok_mgr, CollectibleManager = pcall(require, COLLECTIBLES_MODULE)
     local url = msg.url(opts.factory_url or M.FACTORY_URL)
     local created = 0
     for i, drop in ipairs(drops or {}) do
@@ -74,11 +133,6 @@ function M.spawn(drops, origin, opts)
                 origin.x + M.offset_x(i, #drops, opts.spacing),
                 origin.y + (opts.lift or Settings.lift),
                 origin.z or 0)
-            local props = {
-                collectible_type = drop.type,
-                collectible_id = drop.id,
-            }
-            if drop.value then props.amount = drop.value end
             local registered = nil
             if opts.config then
                 local config = {}
@@ -87,14 +141,19 @@ function M.spawn(drops, origin, opts)
                 -- These GOs live in main, outside the streamed room roots.
                 config.runtime_reward_drop = true
                 config.respawns = false
+                if config.restart_drop then config.factory_url = opts.factory_url end
                 registered = ok_mgr and CollectibleManager
                     and CollectibleManager.spawn_collectible(drop.type, pos, config)
             end
             local ok, err = false, "collectible registration refused"
             if not opts.config or registered then
-                ok, err = pcall(factory.create, url, pos, nil, props, 1)
+                ok, err = create_pickup(url, pos, drop.type, drop.id, drop.value)
             end
             if ok then
+                if registered and opts.config.restart_drop then
+                    local collectible = CollectibleManager.get_collectible(registered)
+                    if collectible then collectible.runtime_instance = err end
+                end
                 created = created + 1
             else
                 if registered then CollectibleManager.unregister_collectible(registered) end

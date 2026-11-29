@@ -173,20 +173,24 @@ function M.note_contact(self, channel, key, data)
   }
 end
 
+-- One contact per belt. The engine hands every message a new URL object, and a table keys
+-- objects by identity, so a URL used as the key would add one contact for each message: the
+-- belt's speed again every frame, and nothing an off_conveyor could find. Key by its text.
 function M.note_conveyor(self, sender, vx, vy, overlap)
   self._conveyor_contacts = self._conveyor_contacts or {}
   local contact = {vx = vx, vy = vy}
   if not overlap then contact.expires = (self._surface_elapsed or 0) + contact_length end
-  self._conveyor_contacts[sender] = contact
+  self._conveyor_contacts[tostring(sender)] = contact
 end
 
 function M.end_conveyor(self, sender, grace)
   local contacts = self._conveyor_contacts
-  if not contacts or not contacts[sender] then return end
+  local key = tostring(sender)
+  if not contacts or not contacts[key] then return end
   if grace then
-    contacts[sender].expires = (self._surface_elapsed or 0) + contact_length
+    contacts[key].expires = (self._surface_elapsed or 0) + contact_length
   else
-    contacts[sender] = nil
+    contacts[key] = nil
   end
 end
 

@@ -40,6 +40,7 @@ local WallSurfaces = require "mvtk.world.wall_surfaces"
 local Abilities = require "mvtk.abilities.ability_manager"
 local ColliderGeometry = require "mvtk.player.collider_geometry"
 local AirDash = require "mvtk.player.air_dash"
+local StickIntent = require "mvtk.player.stick_intent"
 -- Not a literal require: player_host loads features that require this module,
 -- and Bob refuses require cycles. player.script requires it literally.
 local PLAYER_HOST_MODULE = "mvtk.player.player_host"
@@ -83,6 +84,8 @@ local OWNED_TIMERS = { "_jump_hold_t", "_double_jump_t" }
 local WALL_TIMERS = { "_wall_contact_timer", "_wall_coyote_t", "_wall_reattach_lock_t" }
 
 local GRAPPLE_GROUP = hash("grapple")
+-- Rope checks read every hit: another grapple point in front of the hook does not block it.
+local ROPE_RAY = { all = true }
 
 local GRAPPLE_HASHES = {}
 local function resolve_grapple_groups(actions, config, rope_check)
@@ -175,6 +178,8 @@ function M.enter_ledge_hang(self, wall_side, center_hit)
     local half_width = self.collider_half_width or 30
     p.x = center_hit.position.x - side * (half_width + 0.25)
   end
+  -- A bone-physics hero hangs with his hands on the edge, his body below it.
+  p.y = BonePhysics.ledge_hang_root(self, side, center_hit) or p.y
   set_player_position(self, p)
 
   self._ledge_hanging = true
@@ -207,9 +212,15 @@ function M.start_ledge_climb(self)
   local duration = math.max(0.001, tonumber(cfg.climb_time) or 0.45)
   -- Animated Edge_Climb moves toward/over the wall top. The opposite sign is
   -- retained only by instant_ledge_climb() for strict legacy compatibility.
+  -- climb_y is authored for the movement collider. A bone-physics hero hangs
+  -- with his hands on the edge, so he rises from his hands to his soles: the
+  -- climb ends with his soles on the top.
+  local Bounds = require "mvtk.player.collider_bounds"
+  local hands = Bounds.ledge_hands(self)
+  local rise = hands and (hands - Bounds.bottom(self)) or (cfg.climb_y or 64)
   local authored_target = vmath.vector3(
     start.x + ((cfg.climb_x or 32) * side),
-    start.y + (cfg.climb_y or 64),
+    start.y + rise,
     start.z)
   local support, support_reason = BonePhysics.probe_ledge_support(self, authored_target, start)
   if not support then
@@ -410,7 +421,10 @@ local function instant_ledge_climb(self, cfg)
   self._vertical_grid = nil
   local p = copy_player_position(self)
   p.x = p.x + ((cfg.climb_x or 32) * (side < 0 and 1 or -1))
-  p.y = p.y + (cfg.climb_y or 64)
+  -- As start_ledge_climb: a bone-physics hero rises from his hands to his soles.
+  local Bounds = require "mvtk.player.collider_bounds"
+  local hands = Bounds.ledge_hands(self)
+  p.y = p.y + (hands and (hands - Bounds.bottom(self)) or (cfg.climb_y or 64))
   set_player_position(self, p)
   M.clear_ledge_state(self)
   self._on_wall = false
@@ -722,7 +736,9 @@ function M.request_jump(self, input_opt)
   -- A zip line ride or loaded cannon consumes the press; never spend or buffer it.
   if require(PLAYER_HOST_MODULE).holds_presses(self) then return false end
   if self._compact_active then return require("mvtk.player.compact_form").jump(self) end
-  local input = input_opt or self._last_input or { move_x = 0, move_y = 0, jump_held = false }
+  -- A press arrives in on_input with the input controller's own state: read the stick by
+  -- the way it points (stick_intent.lua), as the frame's rules read it, on a copy.
+  local input = StickIntent.copy(self, input_opt or self._last_input or { move_x = 0, move_y = 0, jump_held = false })
   if self._pound_active then
     -- The committed slam cannot be replaced by an air, wall or ledge jump.
     -- Keep the ordinary buffer so a press just before landing can still win.
@@ -734,7 +750,7 @@ function M.request_jump(self, input_opt)
     return ground_jump(self)
   end
   if self._grapple_active and Grapple.release_on_jump(ACTIONS.grapple, self._cfg.grapple) then
-    return Grapple.release(self, input, ACTIONS.grapple, self._cfg.grapple, "let_go")
+    return Grapple.release(self, input, ACTIONS.grapple, self._cfg.grapple, "let_go", nil, true)
   end
   -- A new jump owns the ascent, so its early-release gravity applies again.
   self._grapple_flight = false
@@ -954,7 +970,14 @@ function M.request_slide_press(self, input, request_swim_dash)
     Timers.start_window(self, "_slide_iframes_t", self._cfg.slide.iframe_seconds or 0, true)
     Timers.start_window(self, "_slide_cool", (self._cfg.slide.cooldown or 0.15) + self._slide_t)
     local s = self._cfg.slide.speed or 520
-    local dir = (self.facing ~= 0 and self.facing or 1)
+    -- The way the stick points in the frame the slide starts (M.take_slide_press
+    -- hands it the frame's whole input after the stick rule), and the way he
+    -- faces only with the stick at rest. It took the facing of the frame before:
+    -- the stick turned and Dash in one frame slid him the old way, facing the new
+    -- one, and a held Dash ran on that way (gym_moves7.py dash, station 13).
+    local x = input and tonumber(input.move_x) or 0
+    local dir = math.abs(x) > 0.1 and (x > 0 and 1 or -1) or (self.facing ~= 0 and self.facing or 1)
+    self.facing = dir
     self.vx = s * dir
     if Audio and Audio.sfx then
       Audio.sfx("slide", { cooldown = (self._cfg.slide and self._cfg.slide.sound_cooldown) or 0.3 })
@@ -968,8 +991,83 @@ function M.request_slide_press(self, input, request_swim_dash)
   end
 end
 
+-- A slide gives a bone-physics hero a low body (collider_bounds posture). One
+-- that would end under a roof lower than his standing head slides on, a
+-- reference step at a time, until he has room to stand, as Compact Form waits
+-- for headroom. A slide that has stopped against something ends as before, so
+-- a dead end never holds the player in a slide.
+function M.hold_low_slide(self, dt)
+  if not (self.grounded and self._bone_physics) or math.abs(self.vx or 0) <= 1 then return end
+  if Timers.window_remaining(self, "_slide_t") > dt * 1.5 + 1e-9 then return end
+  local Bounds = require "mvtk.player.collider_bounds"
+  if not Bounds.bone_feet(self._bone_physics) or Bounds.has_standing_headroom(self) then return end
+  Timers.extend_window(self, "_slide_t", (self._slide_t or 0) + Timers.REFERENCE_STEP)
+end
+
 function M.request_slide_release(self)
   -- handled in update (run gate clear)
+end
+
+-- A Dash press waits for the rest of its frame's input (plan row GC-24).
+-- Defold dispatches a frame's input actions in the order of its action table's
+-- hash buckets, with no rule that the stick or the direction keys come before a
+-- button, and player.script's on_input took the press on the spot with the
+-- input controller's state at that moment. In the ability test world with real keys
+-- (gym_moves7.py dash, run moves-dash-keys60) D and V in one frame arrived D
+-- first, but A and V arrived V first: the press saw last frame's direction.
+-- on_input notes the press (note_slide_press); player.script's update takes it
+-- in the same frame (take_slide_press), once the whole input is in and the stick
+-- rule has read it (movement.lua filter_input). The input is dispatched before
+-- the update in every frame, so the press is not a frame later. Its direction
+-- decides the ground slide, Compact Form (Down), the air dash, Blink and the
+-- swim dash, as each already read it.
+function M.note_slide_press(self)
+  self._press_slide = true
+end
+
+-- The stick a press reads. Movement modifiers (a slow, a sticky zone, a speed
+-- boost) scale the frame's stick to scale speed (player.script update keeps the
+-- factor in _stick_scale); a press asks which way the thumb points, so Down
+-- with Jump still drops through a thin floor and Down with Dash still enters
+-- Compact Form while slowed, as when the press read the input controller itself.
+-- It reads the stick after the stick rule and before the ladder's own sideways
+-- filter (movement.lua filter_input keeps those axes as press_move_x/y). The
+-- factor is divided out only when it is a finite positive number: two tiny
+-- modifiers can multiply to zero, and a modifier message only calls tonumber,
+-- so inf, nan or a negative factor can arrive (Codex's review, finding 12).
+local function press_scale(scale)
+  scale = tonumber(scale)
+  if scale and scale > 0 and scale < math.huge and scale == scale and scale ~= 1 then return scale end
+  return nil
+end
+
+function M.press_input(self, input)
+  if not input then return input end
+  local x, y = input.press_move_x, input.press_move_y
+  if x == nil and y == nil then x, y = input.move_x, input.move_y end
+  x, y = x or 0, y or 0
+  local scale = press_scale(self._stick_scale)
+  if scale then x, y = x / scale, y / scale end
+  if x == (input.move_x or 0) and y == (input.move_y or 0) then return input end
+  local copy = self._press_input_copy
+  if not copy then
+    copy = {}
+    self._press_input_copy = copy
+  end
+  for key in pairs(copy) do copy[key] = nil end
+  for key, value in pairs(input) do copy[key] = value end
+  copy.move_x, copy.move_y = x, y
+  return copy
+end
+
+-- A press noted in a frame whose update is held (a pause, a room arrival) is
+-- dropped there (player.script update's early return): it must not act when the
+-- hold ends, however much later.
+function M.take_slide_press(self, input, request_swim_dash)
+  if not self._press_slide then return nil end
+  self._press_slide = nil
+  if self._ledge_kinematic or self._is_dead then return false end
+  return M.request_slide_press(self, M.press_input(self, input), request_swim_dash)
 end
 
 -- A successful teleport ends movement ownership without refilling charges or
@@ -1149,7 +1247,8 @@ function M.request_grapple(self, input)
     if (CG.hook_speed or 0) > 0 then
       local hx, hy = hit.position.x - p.x, hit.position.y - p.y
       self._grapple_hook = {from = vmath.vector3(p),
-        hit = {position = vmath.vector3(hit.position), normal = vmath.vector3(hit.normal)},
+        hit = {position = vmath.vector3(hit.position), normal = vmath.vector3(hit.normal),
+          tie = hit.group == GRAPPLE_GROUP and hit.id or nil},
         distance = math.sqrt(hx * hx + hy * hy), travelled = 0,
         room = current_room, dir = {x = x, y = y}}
       local hook = self._grapple_hook
@@ -1159,6 +1258,7 @@ function M.request_grapple(self, input)
       return true
     end
     if not Grapple.attach(self, p, hit, G, CG, self.grounded) then return false end
+    self._grapple_tie = hit.group == GRAPPLE_GROUP and hit.id or nil
     self._wall_jump_steering = nil
     self._grapple_room_id = current_room
     return true
@@ -1221,6 +1321,7 @@ function M.advance_grapple_hook(self, dt, input)
     vmath.vector3(anchor.x - hook.dir.x * 2, anchor.y - hook.dir.y * 2, anchor.z))
   if anchor_room and current_room and anchor_room ~= current_room then return end
   local p = self.pos or go.get_position()
+  anchor = Grapple.rope_aim(anchor, hook.hit.normal, hook.hit.tie)
   local dx, dy = anchor.x - p.x, anchor.y - p.y
   local distance = math.sqrt(dx * dx + dy * dy)
   if distance <= 0 then return end
@@ -1229,21 +1330,22 @@ function M.advance_grapple_hook(self, dt, input)
   local hit
   if physics and physics.raycast then
     -- Parentheses keep the latch set out of raycast's options argument.
-    local ok, result = pcall(physics.raycast, p, to, (resolve_grapple_groups(G, CG, true)))
+    local ok, result = pcall(physics.raycast, p, to, (resolve_grapple_groups(G, CG, true)), ROPE_RAY)
     if ok then hit = result end
   end
-  if Grapple.rope_state(hit, distance + tol, distance, tol) == "lost" then return end
+  if Grapple.rope_state(hit, distance + tol, distance, tol, hook.hit.tie, GRAPPLE_GROUP) == "lost" then return end
   -- Check before attach clears grounded, dash and jump-buffer state. A resource
   -- spent by another ability during flight must leave an ordinary miss.
   if self._ability_can_use and not self._ability_can_use("grapple") then return end
   if not Grapple.attach(self, p, hook.hit, G, CG, self.grounded) then return end
+  self._grapple_tie = hook.hit.tie
   self._wall_jump_steering = nil
   self._grapple_room_id = current_room
   return "caught"
 end
 
-function M.draw_grapple_rope(self)
-  Grapple.draw_rope(self, ACTIONS.grapple, self._cfg and self._cfg.grapple)
+function M.draw_grapple_rope(self, dt)
+  Grapple.draw_rope(self, ACTIONS.grapple, self._cfg and self._cfg.grapple, dt)
 end
 
 function M.cancel_grapple(self)
@@ -1265,7 +1367,8 @@ local function validate_grapple(self, input)
   local rope_check = CG.rope_check
   if rope_check == nil then rope_check = G.rope_check end
   if rope_check == false then return end
-  local p, anchor = self.pos or go.get_position(), self._grapple_anchor
+  local p = self.pos or go.get_position()
+  local anchor = Grapple.rope_aim(self._grapple_anchor, self._grapple_anchor_normal, self._grapple_tie)
   local dx, dy = anchor.x - p.x, anchor.y - p.y
   local distance = math.sqrt(dx * dx + dy * dy)
   if distance <= 0 then return end
@@ -1274,10 +1377,10 @@ local function validate_grapple(self, input)
   local hit
   if physics and physics.raycast then
     -- Parentheses keep the second return (latch set) out of raycast's options.
-    local ok, result = pcall(physics.raycast, p, to, (resolve_grapple_groups(G, CG, true)))
+    local ok, result = pcall(physics.raycast, p, to, (resolve_grapple_groups(G, CG, true)), ROPE_RAY)
     if ok then hit = result end
   end
-  if Grapple.rope_state(hit, distance + tol, distance, tol) == "lost" then
+  if Grapple.rope_state(hit, distance + tol, distance, tol, self._grapple_tie, GRAPPLE_GROUP) == "lost" then
     Grapple.release(self, input, G, CG, "lost")
   end
 end
@@ -1309,6 +1412,34 @@ function M.exit_wall_climb(self)
   end
 end
 
+-- A bone-physics hero who touches a climbable face while his jump still rises
+-- toward its edge keeps rising and catches the edge, as the jump would carry
+-- his hands there. A cling started at the touch decided between a cling and a
+-- hang by the draw in which the wall solver met him: at a 3-tile wall, one
+-- jump hung at 240 Hz and clung at 60 Hz (gym runs body-ledge-before60/240).
+-- The rise left is the jump's arc under its gravity, vy^2 / 2g: hands plus that
+-- rise is the same in every draw of the arc, so every rate decides alike. A face
+-- with no edge within it still clings at the touch.
+local function rises_to_ledge(self, wall_side)
+  local vy = tonumber(self.vy) or 0
+  if vy <= 0 or not animated_ledge_hang_enabled(self) then return false end
+  local g = math.abs((self._cfg.gravity or -1200) * (self._gravity_mult or 1.0) * PlayerStats.mult("gravity_mult"))
+  if g <= 0 then return false end
+  return BonePhysics.ledge_edge_within(self, wall_side, vy * vy / (2 * g))
+end
+
+-- A bone-physics hero whose hands are already over the face's edge, below his
+-- ledge window, when his body reaches the face does not cling there with his
+-- hands in the air above the top (the ability test world, station 18: Right and Jump,
+-- or the stick and A, in the same frame from 0.4 tile away; runs
+-- moves-ledge-keys60 and moves-ledge-full60/240). The jump goes on along the
+-- face: a rise that carries his soles over the edge lands him on top, and one
+-- that does not brings his hands back down to the edge, where the cling starts
+-- and the lip probe makes it a hang.
+local function passed_ledge(self, wall_side)
+  return animated_ledge_hang_enabled(self) and BonePhysics.ledge_edge_below(self, wall_side)
+end
+
 function M.set_wall_contact(self, wall_side)
   -- A slam ignores wall attachment, including its momentum-stopping step.
   if self._pound_active or self._compact_active then return end
@@ -1318,7 +1449,13 @@ function M.set_wall_contact(self, wall_side)
   if (self._dash_t or 0) > 0 and self._last_dash_dir_y ~= nil then return end
   -- Ladder frames skip the normal wall-detach update. Clear incompatible wall
   -- state here so a nearby lip cannot attach wall-cling or reverse facing.
-  if self._in_climb and not self._in_water then
+  -- Swimming owns the motion the same way: no wall cling, wall slide or Wall
+  -- Climb in water. The terrain pass caught a tank's wall and held the swimmer
+  -- on it, unable to sink (gym runs dive-before60 and -before240: on the
+  -- wall in 159 of 270 and 76 of 480 frames in the water). _in_water is set only
+  -- while swimming (set_water); a wading volume leaves it false and keeps the
+  -- wall rules.
+  if self._in_climb or self._in_water then
     self._on_wall = false
     self._wall_side = 0
     self._wall_last_side = 0
@@ -1351,8 +1488,21 @@ function M.set_wall_contact(self, wall_side)
     local scale = tonumber(self._cfg.player_scale) or 1
     local offset = ColliderGeometry.BASE.main.offset_y * scale
       * (self._cfg.units_version == 1 and 1 / 1.75 or 1)
+    local center, half = p.y + offset, self.collider_half_height or self._cfg.collider_half_height or 60
+    local Bounds = require "mvtk.player.collider_bounds"
+    local hands = Bounds.ledge_hands(self)
+    if hands then
+      -- A bone-physics hero touches a wall from his soles to his hands, where he
+      -- catches a ledge: the surface rules there decide cling and the catch.
+      -- Hanging, he holds the ledge with his hands and his body hangs below, so
+      -- the rules are read where he caught it (probe_ledge_lip's window): a
+      -- no-climb face under the ledge does not drop him from it.
+      local bottom = Bounds.bottom(self)
+      local low = self._ledge_hanging and hands - 0.25 * (Bounds.standing_top(self) - bottom) or bottom
+      center, half = p.y + (low + hands) * 0.5, (hands - low) * 0.5
+    end
     local rule = WallSurfaces.find(p.x + wall_side * ((self.collider_half_width or self._cfg.collider_half_width or 30) + 2),
-      p.y + offset, wall_side, self.collider_half_height or self._cfg.collider_half_height or 60)
+      center, wall_side, half)
     self._wall_rule, self._wall_last_rule = rule, rule
     local required = rule and rule.require_ability
     local preset_required = rule and rule.preset_ability
@@ -1397,6 +1547,25 @@ function M.set_wall_contact(self, wall_side)
   end
   
   -- wall_side: -1 = left wall, 1 = right wall, 0 = no wall
+  if wall_side ~= 0 and not self.grounded and not self._on_wall and (self._wall_reattach_lock_t or 0) <= 0
+    and not jump_only and M.wall_can_climb(self) then
+    -- Still rising toward an edge he will reach: no cling yet. The cling starts
+    -- once his hands reach the edge, and the lip probe makes it a hang (with Up held
+    -- too: the jump carries him there faster than a climb). His hands already over
+    -- the edge: no cling either, unless he asks to climb (Up); a rise that clears the
+    -- edge lands him on top. Either way the contact still counts for a wall jump, as a
+    -- cling's would (Codex's reviews of the movement fixes: the first, finding 3, and
+    -- the second, finding 1: a press toward the wall spent an air jump or buffered an
+    -- ordinary jump).
+    local up = ((self._last_input or {}).move_y or 0) >= (ledge_config(self).up_threshold or 0.6)
+    if rises_to_ledge(self, wall_side) or (not up and passed_ledge(self, wall_side)) then
+      Timers.start_window(self, "_wall_contact_timer", (self._cfg.wall_climb.contact_grace or 0))
+      self._wall_last_side = wall_side
+      local WJ = self._cfg.wall_climb.wall_jump or {}
+      Timers.start_window(self, "_wall_coyote_t", WJ.coyote_time or WJ.slide_coyote_time or 0.12)
+      return
+    end
+  end
   if wall_side ~= 0 and not self.grounded then
     -- Refresh contact grace window
     Timers.start_window(self, "_wall_contact_timer", (self._cfg.wall_climb.contact_grace or 0))
@@ -1409,6 +1578,9 @@ function M.set_wall_contact(self, wall_side)
       self._on_wall = true
       self._wall_side = wall_side
       self._wall_time = 0
+      -- Face away from it now, as update_facing does on a wall (animation.lua):
+      -- this terrain pass runs after update_facing, which would turn him a frame late.
+      self.facing = -wall_side
       if not jump_only and M.wall_can_climb(self) then
         -- Wall climb: stop all momentum when sticking to wall
         self.vx = 0
@@ -1803,7 +1975,9 @@ end
 
 function M.approach_horizontal_piece(self, dt, raw, carrying, stop_step)
   local reference_step = M.REFERENCE_STEP
-  if raw ~= 0 then self.facing = Util.sign(raw) end
+  -- A held block keeps him facing it (player.script apply_block_grab_motion);
+  -- the walk step turned him to the held direction first, every frame.
+  if raw ~= 0 and not (self._block_grab and (self._block_grab.dir or 0) ~= 0) then self.facing = Util.sign(raw) end
   local base = (self._run_gate and (self._cfg.run_speed or 2000) or (self._cfg.walk_speed or 1200))
   local shaped = shape_walk_speed_by_mode(self, raw)
   local speed_mult = PlayerStats.mult("speed_mult")
@@ -2113,6 +2287,7 @@ function M.update(self, dt, input, bias_x, bias_y)
     self._compact_roll_exit = nil
   end
   if (self._slide_t or 0) > 0 then
+    M.hold_low_slide(self, dt)
     if self._cfg.debug_movement then
       pstate_log(string.format("%s SLIDE UPDATE: _slide_t=%.4f, dt=%.4f, new_slide_t=%.4f",
         self._cfg.debug_tag or "[PSTATE]", self._slide_t, dt, self._slide_t - dt))

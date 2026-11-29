@@ -1,6 +1,7 @@
 -- Combat-death effects run synchronously before the actor enters its death clip.
 -- Spawned actors own their lifetime; no callback retains the dying enemy.
 local M = {}
+local EnemySpeed = require "mvtk.enemies.enemy_speed"
 
 function M.run(self, ctx)
     if not ctx or ctx.cause ~= "damage" then return end
@@ -8,9 +9,11 @@ function M.run(self, ctx)
     local behavior = cfg.death_behavior
     if behavior == "burst" then
         local count = math.max(0, math.floor(tonumber(cfg.death_burst_count) or 0))
+        local base_speed = cfg.death_burst_speed
+        local speed = base_speed and EnemySpeed.final(self, "death_burst_speed", base_speed)
         for i = 1, count do
             local angle = (i - 1) * math.pi * 2 / count
-            self.spawn_projectile(self, {x=math.cos(angle), y=math.sin(angle)}, cfg.death_burst_speed)
+            self.spawn_projectile(self, {x=math.cos(angle), y=math.sin(angle)}, speed)
         end
         -- Each shot selects attack; begin_enemy_death immediately selects death.
     elseif behavior == "split" then
@@ -21,6 +24,11 @@ function M.run(self, ctx)
         if type(owner) ~= "string" or owner == "" then
             if not self.spawn_id then return end
             owner = Service.OWNER_PREFIXES.split .. self.spawn_id
+            if self.appear_when and self.appear_when ~= "" then
+                -- A later hold needs the same owner across rest/re-entry revivals.
+                owner = Service.OWNER_PREFIXES.split .. "placed:" .. self.defeat_key
+                self._presence_split_owner = owner
+            end
         end
         local count = math.max(0, math.floor(tonumber(cfg.split_count) or 0))
         for i = 1, count do
@@ -38,9 +46,13 @@ function M.run(self, ctx)
         local ok, id = pcall(factory.create, C.URL.FACTORY.hazard, pos, nil, {
             hazard_type=cfg.death_hazard_type, room_id=self._room_id or self.room_id or "",
             on_contact="damage", lifetime=cfg.death_hazard_time,
+            enemy_damage_factor=self._outgoing_damage_factor,
             zone_width=width, zone_height=height,
         }, 1)
         if ok and id then
+            if self.appear_when and self.appear_when ~= "" then
+                require("mvtk.enemies.enemy_dormancy").track_death_hazard(self, id)
+            end
             -- Size the prefab's "zone" box directly. Box2D scales a shape by
             -- min(scale.x, scale.y) only (1.14.0 box2d_physics.cpp
             -- GetUniformScale2D), so a non-uniform go.set_scale shrinks it.

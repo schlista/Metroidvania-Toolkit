@@ -1,5 +1,14 @@
 -- Baked lever properties stay here for the engine and editor.
 local SwitchCore = require "mvtk.prefabs.switch_core"
+local PresenceHold = require "mvtk.world.presence_hold"
+
+local PARTS = {{url = "#sprite", probe = "tint"}, {url = "#co", probe = "mass"}}
+
+local function can_act(self)
+    return not self._presence_held and not PresenceHold.is_held(".")
+end
+
+local HOLD_OPTIONS = {can_act = can_act}
 
 go.property("room_id", "") -- Room ownership emitted by Create Rooms.
 go.property("lever_id", "")
@@ -24,9 +33,11 @@ go.property("on_animation", "")
 go.property("off_animation", "")
 
 go.property("reset_delay", 0)
+go.property("presence_managed", false) -- Baked when the presence companion manages a live appearance.
 
 function init(self)
-    SwitchCore.init(self)
+    SwitchCore.init(self, self.presence_managed and HOLD_OPTIONS or nil)
+    PresenceHold.adopt(self, PARTS)
 end
 
 function final(self)
@@ -34,9 +45,16 @@ function final(self)
 end
 
 function update(self, dt)
+    if not can_act(self) then return end
     SwitchCore.update(self, dt)
 end
 
 function on_message(self, message_id, message, sender)
+    if PresenceHold.on_message(self, message_id, message, PARTS) then
+        if message_id == hash("mvtk_interact") and message and message.interaction_result then
+            require("mvtk.game.interaction_result").report(message, false)
+        end
+        return
+    end
     SwitchCore.on_message(self, message_id, message, sender)
 end

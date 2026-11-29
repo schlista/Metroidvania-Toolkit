@@ -56,6 +56,7 @@ go.property("skip_spawn_boss_phase_trigger", false)
 go.property("skip_spawn_boss_weak_point", false)
 go.property("skip_spawn_enemy", false)
 go.property("skip_spawn_collectible", false)
+go.property("skip_spawn_color_orb", false)
 go.property("skip_spawn_chest", false)
 go.property("skip_spawn_ability", false)
 go.property("skip_spawn_lore_item", false)
@@ -238,6 +239,7 @@ local BOOLEAN_SKIP_SPAWN_TYPES = {
     "boss_weak_point",
     "enemy",
     "collectible",
+    "color_orb",
     "chest",
     "ability",
     "lore_item",
@@ -418,6 +420,18 @@ local function resolve_inline_dialogue_id(room_id, object)
     return string.format("%s_obj_%d_dialogue", Util.room_key(room_id), tonumber(object and object.id) or 0)
 end
 
+-- The baked Character owns inline dialogue for as long as it is present.
+-- Dialogue Triggers can carry an npc_id link and keep their own sequences.
+local function owns_live_inline_dialogue(object, props)
+    local identity = non_empty_text(object.type) or non_empty_text(object.class) or non_empty_text(object.className)
+    if identity and identity:lower() ~= "npc" then return false end
+    if not identity and get_tiled_property(props, "npc_type") == nil then
+        return false
+    end
+    return non_empty_text(get_tiled_property(props, "presence_timing")) == "live"
+        and not require("mvtk.world.presence_condition").is_blank(get_tiled_property(props, "appear_when"))
+end
+
 local function register_inline_dialogues_in_layers(layers, room_id)
     if type(layers) ~= "table" then
         return
@@ -431,7 +445,7 @@ local function register_inline_dialogues_in_layers(layers, room_id)
                 for _, object in ipairs(layer.objects) do
                     local props = object and object.properties
                     local text = non_empty_text(get_tiled_property(props, "dialogue_text"))
-                    if text then
+                    if text and not owns_live_inline_dialogue(object, props) then
                         local dialogue_id = resolve_inline_dialogue_id(room_id, object)
                         local speaker = non_empty_text(get_tiled_property(props, "npc_name"))
                             or non_empty_text(get_tiled_property(props, "speaker"))
@@ -455,7 +469,7 @@ local function register_inline_dialogues(room_id, map)
         return
     end
 
-    DialogueRegistry.clear_room(room_id)
+    DialogueRegistry.clear_room(room_id, true)
     if map and type(map.layers) == "table" then
         register_inline_dialogues_in_layers(map.layers, room_id)
     end

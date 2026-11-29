@@ -10,4 +10,18 @@ function init(self)
     if Config.dev_tools.trace_zero_rays ~= false then
         require("mvtk.debug.ray_trace").install()
     end
+    self.enabled = true
+end
+
+function late_update(self)
+    if not self.enabled then return end
+    local draw = require "mvtk.debug.debug_draw"
+    if not draw.settings.draw_hitboxes then return end
+    -- Read the hero's active art and body from a game object script. The
+    -- GUI owns the toggle and shares the same DebugDraw state.
+    local top, body = require("mvtk.player.crouch_cover").current()
+    if top then
+        draw.draw_line(vmath.vector3(body.x - body.half_w, top, 0),
+            vmath.vector3(body.x + body.half_w, top, 0))
+    end
 end

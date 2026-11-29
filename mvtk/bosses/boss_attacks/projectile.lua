@@ -4,6 +4,7 @@
 -- test at the player's predicted position so the attack still registers.
 -- @module boss_attacks.projectile
 
+local AttackScale = require "mvtk.bosses.attack_scale"
 local C = require "mvtk.bosses.boss_attacks.common"
 
 local M = {}
@@ -13,7 +14,7 @@ function M.execute(boss, pattern, instance)
     local projectiles_config = pattern.projectiles or {}
     local count = projectiles_config.count or 1
     local spread_deg = projectiles_config.spread or 0
-    local speed = projectiles_config.speed or C.Defaults.default_projectile_speed
+    local speed = projectiles_config.speed or AttackScale.attack_value(pattern, "default_projectile_speed", C.Defaults.default_projectile_speed)
     local lifetime = projectiles_config.lifetime or C.Defaults.default_projectile_life
 
     C.print(string.format("[BOSS_ATTACKS] Firing %d projectiles", count))
@@ -32,14 +33,16 @@ function M.execute(boss, pattern, instance)
     local angles = C.Geometry.compute_spread_angles(count, spread_deg, base_angle)
 
     local have_factory = C.factory_exists("#boss_projectile_factory")
+    local offset = AttackScale.attack_value(pattern, "default_projectile_spawn_offset", 30)
+    local radius = AttackScale.attack_value(pattern, "default_projectile_fallback_radius", 50)
     local shots
     local function overlaps(body)
-        return C.Geometry.distance_sq_to_rect(player_pos, body) < 50 * 50
+        return C.Geometry.distance_sq_to_rect(player_pos, body) < radius * radius
     end
 
     for _, angle in ipairs(angles) do
         local dir = vmath.vector3(math.cos(angle), math.sin(angle), 0)
-        local spawn_pos = pos + dir * 30
+        local spawn_pos = pos + dir * offset
 
         if have_factory then
             local id = C.ProjectileSpawner.fire("#boss_projectile_factory", spawn_pos, angle, {
@@ -55,7 +58,7 @@ function M.execute(boss, pattern, instance)
                     parryable = pattern.parryable ~= false,
                     deflect = require("mvtk.combat.projectile_counterplay").mode(pattern.projectile_deflect),
                     reflect_damage_mult = require("mvtk.combat.projectile_counterplay").damage_mult(pattern.reflect_damage_mult),
-                    -- Shots spawn 30 px out from the boss. The first frame sweeps
+                    -- Shots spawn a short distance out from the boss. The first frame sweeps
                     -- from the boss itself, so a wall right beside it stops them
                     -- (a ray that starts inside a wall never reports it).
                     origin_x = pos.x,
@@ -71,7 +74,7 @@ function M.execute(boss, pattern, instance)
             local hit_delay = vmath.length(player_pos - spawn_pos) / math.max(1, speed)
             instance:after(hit_delay, function()
                 C.active_frames(instance, 0, function()
-                    if not C.hit_body(instance, overlaps, "circle", player_pos, 50) then return end
+                    if not C.hit_body(instance, overlaps, "circle", player_pos, radius) then return end
                     local payload = C.build_payload(boss, pattern, damage, 0, 0)
                     C.post_damage(payload)
                 end)

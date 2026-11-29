@@ -69,7 +69,10 @@
 --                     skin selects art; enemy_type supplies its archetype.
 --                     max_active and drops inherit boss_defaults when absent.
 --                     Summons use the shared enemy collection factory.
---   animation       — sprite animation id to play on the boss
+--   animation       — animation id to play on the boss
+--   clip_windup     — seconds in the clip before launch
+--   contact_during_warning — optional body-contact rule for this warning
+--   warning_animation — pose before the attack clip starts
 --   avoid           — player hint for the generated catalogue, ignored by combat
 --   followup_strikes — melee hits after the opening swing. Each delay is in
 --                     seconds after the opening hit, with its own warning,
@@ -89,6 +92,7 @@
 local StatusConfig = require "developer.config.status_effects"
 local Stationary = require "mvtk.bosses.stationary_attack_defaults"
 local Moving = require "mvtk.bosses.moving_attack_defaults"
+local AttackScale = require "mvtk.bosses.attack_scale"
 local Legacy = require "mvtk.bosses.legacy_attack_patterns"
 local M = {}
 
@@ -123,6 +127,30 @@ end
 
 local function count(value)
     return positive(value) and value % 1 == 0
+end
+
+local function nonempty(value)
+    return type(value) == "string" and value:match("%S") ~= nil
+end
+
+function M.validate_cues(cues)
+    if type(cues) ~= "table" then return false, "must be a list" end
+    local size = 0
+    for index in pairs(cues) do
+        if not count(index) then return false, "must be a list" end
+        size = size + 1
+    end
+    for index = 1, size do
+        local cue = cues[index]
+        local label = "[" .. index .. "]"
+        if type(cue) ~= "table" then return false, label .. " must be a cue table" end
+        if not nonnegative(cue.at) then return false, label .. ".at must be finite and nonnegative" end
+        if not nonempty(cue.sound) then return false, label .. ".sound must be nonempty text" end
+        if cue.gain ~= nil and not (nonnegative(cue.gain) and cue.gain <= 1) then
+            return false, label .. ".gain must be between 0 and 1"
+        end
+    end
+    return true
 end
 
 local function flag(value)
@@ -177,8 +205,9 @@ local function validate_settings(settings, prefix, fields, effective, effects)
     for key, value in pairs(settings) do
         local validator = fields[key] or (effective and (key == "damage" or key == "knockback") and nonnegative)
         if not validator then return false, prefix .. tostring(key) .. " is not a supported field" end
-        if not validator(value, effects) then
-            local problem = REQUIRED_FORMAT[validator] or "has invalid value '" .. tostring(value) .. "'"
+        local valid, detail = validator(value, effects)
+        if not valid then
+            local problem = detail or REQUIRED_FORMAT[validator] or "has invalid value '" .. tostring(value) .. "'"
             if key == "status" then problem = "has unknown status id '" .. tostring(value) .. "'" end
             return false, prefix .. key .. " " .. problem
         end
@@ -191,8 +220,21 @@ local LAND_FIELDS = {
     ground_only = flag, vertical_clearance = nonnegative,
 }
 
-local function nonempty(value)
-    return type(value) == "string" and value:match("%S") ~= nil
+local function validate_warning_fields(pattern, prefix)
+    if pattern.clip_windup ~= nil and not nonnegative(pattern.clip_windup) then
+        return false, prefix .. "clip_windup must be a nonnegative number"
+    end
+    if pattern.warning_animation ~= nil and not nonempty(pattern.warning_animation) then
+        return false, prefix .. "warning_animation must be nonempty text"
+    end
+    if pattern.contact_during_warning ~= nil and not flag(pattern.contact_during_warning) then
+        return false, prefix .. "contact_during_warning must be a boolean"
+    end
+    if pattern.cues ~= nil then
+        local valid, detail = M.validate_cues(pattern.cues)
+        if not valid then return false, prefix .. "cues " .. detail end
+    end
+    return true
 end
 
 local function hazard_id_list(ids)
@@ -242,6 +284,7 @@ local function validate_block(settings, prefix, kind, fields, effective, effects
         ok, err = validate_settings(settings.then_overrides, prefix .. "then_overrides.", {
             damage = nonnegative, range = nonnegative, width = nonnegative, height = nonnegative,
             knockback = nonnegative, telegraph_time = nonnegative, damage_type = nonempty, parryable = flag,
+            cues = M.validate_cues,
         })
         if not ok then return false, err end
     end
@@ -251,6 +294,9 @@ local function validate_block(settings, prefix, kind, fields, effective, effects
     end
     if effective and kind == "zone" and settings.target == "anchor" and not settings.anchor then
         return false, prefix .. "anchor is required when target is 'anchor'"
+    end
+    if kind == "reposition" and settings.then_overrides then
+        return validate_warning_fields(settings.then_overrides, prefix .. "then_overrides.")
     end
     return true
 end
@@ -351,9 +397,9 @@ function M.arena_fit_failure(pattern, defaults, width, height, half_width, half_
     end
 end
 
-function M.slam_dodge_height(options, defaults)
+function M.slam_dodge_height(options, defaults, pattern)
     return math.max(0, tonumber(options.vertical_clearance or options.jump_clearance)
-        or tonumber(defaults.default_slam_dodge_height) or 0)
+        or AttackScale.attack_value(pattern, "default_slam_dodge_height", tonumber(defaults.default_slam_dodge_height) or 0))
 end
 
 -- A nil limit identifies attacks without a floor-relative damage band.
@@ -363,7 +409,7 @@ function M.floor_height_limit(pattern, defaults, effects)
         local settings = M.stationary_options(pattern, defaults, effects)
         return settings and settings.height
     elseif kind == "aoe" and pattern.aoe and pattern.aoe.ground_only then
-        return M.slam_dodge_height(pattern.aoe, defaults)
+        return M.slam_dodge_height(pattern.aoe, defaults, pattern)
     elseif kind == "leap" or kind == "dive" then
         local settings = M.moving_options(pattern, defaults)
         if settings and settings.land.ground_only then return M.slam_dodge_height(settings.land, defaults), settings end
@@ -422,6 +468,8 @@ local function validate_combo(steps, name)
     if type(steps) ~= "table" then return false, prefix .. " must be a table" end
     for i, step in ipairs(steps) do
         if type(step) ~= "table" then return false, prefix .. "[" .. i .. "] must be a table" end
+        local ok, err = validate_warning_fields(step, prefix .. "[" .. i .. "].")
+        if not ok then return false, err end
         if step["repeat"] ~= nil and not count(step["repeat"]) then
             return false, prefix .. "[" .. i .. "].repeat must be a positive integer"
         end
@@ -434,7 +482,8 @@ end
 
 local STRIKE_FIELDS = {
     delay = positive, telegraph_time = positive, active_time = positive, damage = nonnegative,
-    range = positive, animation = nonempty, parryable = flag,
+    range = positive, animation = nonempty, clip_windup = nonnegative, parryable = flag, cues = M.validate_cues,
+    contact_during_warning = flag,
 }
 
 local BEAM_FIELDS = {
@@ -522,6 +571,8 @@ function M.validate(pattern, name, effects)
     if pattern.avoid ~= nil and not nonempty(pattern.avoid) then
         return false, string.format("pattern '%s' avoid must be nonempty text", name)
     end
+    local valid_warning, warning_error = validate_warning_fields(pattern, "pattern '" .. name .. "' ")
+    if not valid_warning then return false, warning_error end
     local fields = STATIONARY_FIELDS[pattern.type] or MOVING_FIELDS[pattern.type]
         or (pattern.type == "hazard_pulse" and HAZARD_PULSE_FIELDS)
     if fields then

@@ -107,7 +107,7 @@ function M.execute(boss, pattern, instance)
                 local seconds_per_radian = (schedule.through - from) / (angle - previous_angle)
                 return true, from + (enters - previous_angle) * seconds_per_radian,
                     from + (leaves - previous_angle) * seconds_per_radian
-            end, "beam", origin, direction, length, width)
+            end, "beam", origin, direction, length, width, previous_angle, angle)
             if body then
                 local payload = C.build_payload(boss, pattern, damage, direction.x * knockback, direction.y * knockback)
                 for _ = 1, count do C.post_damage(payload) end

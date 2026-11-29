@@ -274,12 +274,19 @@ NPC names and dialogue remain source text collected by **Project ▸ Translation
 
 `gives` accepts comma-separated grant text or a list of such strings:
 `item:potion_small:2`, `collectible:map_fragment`, `upgrade:health_boost_1`,
-`ability:double_jump`, `currency:50`, `flag:met_smith`, and `fast_travel:<point_id>`.
+`ability:double_jump`, `currency:50`, `flag:met_smith`, `fast_travel:<point_id>`,
+and `color:<id>[:<levels>]`.
 Item and collectible counts default to 1. Currency amounts and counts must be
 positive integers. Collectible grants need a stable transaction identity; nearby
 map reveals also need the station's world position. Permanent upgrades use only
 `max_health`, `max_energy`, `max_stamina` and `damage_mult`; their `requires` list
 names prerequisite upgrades. Cycles and unsupported effect keys are errors.
+
+With colour restoration enabled in `developer/config/world_colors.lua`, a
+colour reward adds one level by default and stops at the configured maximum.
+Shops and offering altars show **Owned** for a colour-only offer when the
+channel is full. Bosses and chests restore colour through a Color Orb, and the
+creator guide for it comes with the orb.
 
 `stock` is a positive integer total, shared by every station using that catalog.
 Omit it for unlimited purchases. Saves count units sold rather than remaining

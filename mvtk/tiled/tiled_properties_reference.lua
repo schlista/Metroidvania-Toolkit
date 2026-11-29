@@ -118,6 +118,7 @@ M.OBJECT_TYPES = {
     -- Collectibles & Lore
     "lore_item",        -- Journal entry/note
     "collectible",
+    "color_orb",         -- Touch to restore levels of a colour.
     "ability",
     "chest",
     "journal_entry",    -- Alias for lore_item
@@ -333,7 +334,8 @@ M.BOSS = {
     boss_id = "forest_boss", -- Unique boss identifier
     boss_type = "forest_boss",   -- Boss preset id
     arena_id = "forest_arena",   -- Link to boss_arena / arena objects
-    boss_visual_type = "sprite", -- Explicit render path: "sprite" or "spine"
+    boss_visual_type = "inherit", -- Use the type's visual, or choose "sprite" or "spine".
+    intro_animation = "inherit", -- Use the type's intro, "none", or a clip name.
     visual_component = "sprite", -- Defold component id to render (sprite/spine based on boss_visual_type)
     max_health = 120,            -- Optional stat override
     defense = 2,                 -- Optional stat override
@@ -1836,6 +1838,17 @@ M.WORLD_STATE = {
     appear_when = "",          -- Object exists only while this condition holds.
     remove_when = "",          -- Object is removed once this condition holds.
     presence_timing = "enter", -- enter: change shows when the room is next built; live: remove at once.
+}
+
+M.COLOR_ORB = {
+    type = "color_orb",
+    channel = "red",                       -- The colour this orb restores. Prepare & Check refreshes the choices from developer/config/world_colors.lua.
+    levels = 1,                            -- How many levels of this colour the orb restores. The default is 1. You can still collect it when the colour is at its maximum.
+    orb_id = "",                           -- Blank makes an ID from the room and object ID. Set your own when the same orb should count as taken across rooms or after you re-create the object.
+    true_color = true,                     -- On keeps the orb's real colour in a grey world. Off makes it grey like the rest of the world.
+    reveal_when = "",                      -- Blank shows the orb right away. Use a flag such as boss_defeated_warden. The orb stays hidden and cannot be picked up until the condition holds, then appears in the current room. With appear_when, an object can only arrive when the room is built again.
+    sound_collect = "collectible_sparkle",  -- Sound to play when the player picks up the orb. Choose none for silence.
+    art_item = "",                         -- Leave blank for the glowing orb, choose item artwork, or link an Object Art placement to this orb.
 }
 
 return M

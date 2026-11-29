@@ -40,6 +40,16 @@ applied. Machine-local authoring settings are not imported. Keep the game
 stopped, click **Save and Prepare & Check**, then Build. Failed saves preserve
 the previous project settings; preparation also recovers interrupted saves.
 
+## Enemy world scale
+
+`enemy_types.lua` and `enemy_defaults.lua` use pixels at 64 px tiles for world
+distances and speeds. **Game Settings ▸ Enemies and elements ▸ Enemies ▸ World
+scale for enemies** publishes a project override. The default **0** uses the
+imported tile height divided by `world_scale_reference_tile` (64 for the
+shipped presets). For example, 128 px tiles double inherited distances and
+speeds. Enter placed values in Tiled in world pixels. Use **Size** to resize
+the enemy's art and body.
+
 ## Completion
 
 `new_game_plus.lua` holds the optional completed-slot replay policy. It ships off.
@@ -121,9 +131,9 @@ by their authoring features; chest and loot drop lists keep their own syntax.
 | File | Purpose |
 | --- | --- |
 | `healing.lua` | Flask, items or channel model, charge refills, drink time and cancellation, air/water rules, movement multiplier (minimum 0.25), quick-item order and hold repeat. Game Settings > Player > Healing exposes model, capacity, heal amount, Heal per channel, Energy per heal and Channel time (seconds). Channel healing spends shared energy only on completion; release or interruption cancels without spending. Holding heals; select quick items in Inventory. Max energy must be above 0, even for a free heal. File-only channel.repeat_while_held and channel.hint_event set repeat and tutorial routing; Combat > Resource gain exposes optional hit, parry and defeat energy gains in every healing model. Max energy 0 disables gains. The Dev Menu's Infinite energy waives channel and attack costs while energy is enabled. Energy is not saved; initial hold timing is in `default_bindings.lua`. |
-| `combat_config.lua` | Player attack timelines and optional `energy_cost` in Max energy units, paid once at attack start. `sfx.refuse` names a sound for an unaffordable press. Max energy 0 and Infinite energy waive attack costs. |
+| `combat_config.lua` | Player attack timelines and optional `energy_cost` in Max energy units, paid once at attack start. `sfx.refuse` names a sound for an unaffordable press. Max energy 0 and Infinite energy waive attack costs. An attack set's optional `swimming` list selects attacks during swim movement. `parry.while_swimming` defaults to true. |
 | `creator_settings.lua` | Project-owned Game Settings overrides, with version and publication state. Travels with exports. |
-| `player_settings.lua` | Player size (`player_scale`, `scale_movement`), movement, walk/run animation pace (`locomotion_animation`), footstep sound cadence (`footsteps`), resources, collision sizes, and traversal tuning. `ladder_climb` sets `hang_idle_animation`, `hang_move_animation` and optional `mesh_animation`. Published Game Settings values can override it. |
+| `player_settings.lua` | Player size (`player_scale`, `scale_movement`), movement, walk/run animation pace (`locomotion_animation`), landing clips and dust (`landing_animation`), footstep sound cadence (`footsteps`), resources, collision sizes, and traversal tuning. `ladder_climb` sets `hang_idle_animation`, `hang_move_animation`, optional `mesh_animation` and the ladder clips' start (`clip_cycle_px`, `clip_phase_px`); `wall_climb` sets optional `climb_up_animation` and `climb_down_animation`. Published Game Settings values can override it. |
 | `ability_defaults.lua` | Abilities available at the start of a new game. Published Game Settings values can override it. |
 | `combat_overrides.lua` | Authored baseline attack tuning, preserved by Game Settings. |
 | `default_bindings.lua` | Current `key_*` / `gamepad_*` allowlist and high-level `actions` mappings. |
@@ -138,6 +148,7 @@ by their authoring features; chest and loot drop lists keep their own syntax.
 | `goals.lua` | Optional ordered goals: source titles, Journal text and hints, done_when requirements (abilities, items, flags, currency, counts and any-of) and an optional objective or marker target. Progress only moves forward. Game Settings > Progression > Goals ships off; the shipped list is empty. |
 | `achievements.lua` | Optional goals across save slots, exact event filters and state triggers, source names and grant rewards. Game Settings > Progression > Achievements ships off; rewards go to the slot active at unlock time. |
 | `bestiary.lua` | Creature names, descriptions, categories and recording options. Game Settings > Progression > Bestiary ships off; defeats still record. Reset Project to Empty clears its creator content. |
+| `world_colors.lua` | Optional colour restoration settings for hue bands, saturation levels and their saved flag mirrors. Ships off. |
 | `leveling.lua` | Optional XP curve, stat growth, milestone flags and source rewards. Game Settings > Progression > Leveling ships off. |
 | `run_stats.lua` | Run time and counters; Game Settings > Progression > Records exposes Statistics in Records and Time on ending. Displays ship off; counts are always recorded. |
 | `fragments.lua` | Permanent health and energy pieces, custom stamina or flask sets, upgrade amounts and translatable progress notices. Game Settings > Player > Health and resources sets Health fragments per container and Energy fragments per container. |
@@ -149,7 +160,7 @@ by their authoring features; chest and loot drop lists keep their own syntax.
 | `narrative/dialogues.lua` | Lightweight dialogue entries referenced by NPC/dialogue templates. |
 | `narrative/dialogues_authored.lua` | Dialogue Editor sequences; each id replaces the whole matching dialogues.lua sequence. Reset Project clears these entries. |
 | `ui_theme.lua` | Shared UI colors, fonts, spacing, and style values. |
-| `hud_layout.lua` | HUD element placement and sizing. |
+| `hud_layout.lua` | HUD element placement and sizing, including the oxygen bar and its low-breath warning. |
 | `settings_defaults.lua` | Default audio, graphics and gameplay settings. Controller bindings live in `default_bindings.lua`; accessibility defaults live in `accessibility.lua`. |
 | `accessibility.lua` | Player accessibility defaults (including `player.assist`), press-instead-of-hold defaults for grab, grapple, channel healing, run, glide and aim, visible options, assist-use records and achievement restrictions, reading-text sizes and reduced shake, freeze-frame and full-screen flash limits. Reset Project preserves this authored file; saved player choices take precedence for offered rows; hidden hold rows use creator defaults. |
 | `map_discovery_settings.lua` | Fog of war, soft edge radius, discovery cell size, nearby reveal radius, and optional whole-room discovery. |
@@ -160,7 +171,7 @@ by their authoring features; chest and loot drop lists keep their own syntax.
 | `game_config.lua` | Project-wide fallback values, build metadata, camera, window, hazard returns, death currency recovery, save policy, and animation remaps. |
 | `difficulty_settings.lua` | Difficulty presets and damage, health, and loot multipliers. |
 | `tutorial_popups.lua` | Reusable tutorial titles/body text, input event triggers, and repeat-prevention flags. |
-| `boss_types.lua` | Presets for the supported compact five-template boss workflow. Prefer Tiled objects for encounter-specific values. |
+| `boss_types.lua` | Reusable boss presets, including inherited visuals and entrance clips, clip timing and sound cues for attacks, intros, phase changes, staggers and defeat, an optional hurtbox that can follow an animated Spine bone, and overrides for the body contact rules in `boss_defaults.lua`. Use Tiled Boss properties for placement overrides. |
 | `boss_arenas.lua` | Optional defaults used by supported Tiled boss arenas. |
 
 ## Generated or tool-owned files

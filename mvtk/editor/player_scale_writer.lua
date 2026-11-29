@@ -3,11 +3,12 @@
 
 local M = {}
 local PlayerScale = require "mvtk.player.player_scale"
+local Geometry = require "mvtk.player.collider_geometry"
 
 M.MIN_SCALE = PlayerScale.MIN_SCALE
 M.MAX_SCALE = PlayerScale.MAX_SCALE
 
-M.BASE = require("mvtk.player.collider_geometry").BASE
+M.BASE = Geometry.BASE
 
 local SPRITE_TEMPLATE = [[components {
   id: "script"
@@ -242,11 +243,12 @@ embedded_collision_shape {
   shapes {
     shape_type: TYPE_BOX
     position {
-    }
+%s    }
     rotation {
     }
     index: 0
     count: 3
+    id: "body"
   }
   data: %s
   data: %s
@@ -419,7 +421,7 @@ function M.generate_legacy_player_collection(scale)
     return M.generate_player_collection("legacy", scale)
 end
 
-function M.generate_bone_collisionobject(kind, scale, player_units)
+function M.generate_bone_collisionobject(kind, scale, player_units, hurtbox)
     local template = BONE_COLLISION_TEMPLATES[kind]
     local base = M.BASE["bone_" .. tostring(kind)]
     if not template or not base then
@@ -429,6 +431,12 @@ function M.generate_bone_collisionobject(kind, scale, player_units)
     local unit_factor = player_units == 1 and 1 / 1.75 or 1
     if kind == "head" then
         return string.format(template, format_number(base.radius * scale * unit_factor))
+    end
+    if kind == "body" then
+        local width, height, offset_y = Geometry.body_hurtbox(scale, player_units, hurtbox)
+        local position_y = offset_y ~= 0 and ("      y: " .. format_number(offset_y) .. "\n") or ""
+        return string.format(template, position_y, format_number(width), format_number(height),
+            format_number(base.half_depth * scale * unit_factor))
     end
     return string.format(
         template,
@@ -486,6 +494,10 @@ local function write_if_changed(path, content, opts)
     return true
 end
 
+local function body_hurtbox(player)
+    return ((player or {}).spine_physics or {}).body_hurtbox or {}
+end
+
 function M.apply(opts)
     opts = opts or {}
     local root = opts.root or "."
@@ -514,6 +526,7 @@ function M.apply(opts)
         bone_head = opts.head_probe_path
             or join_path(base, "bone_colliders/head_probe.collisionobject"),
     }
+    local hurtbox = body_hurtbox(opts.player)
     local generated = {
         sprite = M.generate_sprite_go(scale, opts.player_units),
         main = M.generate_collisionobject("main", scale, opts.player_units),
@@ -522,7 +535,7 @@ function M.apply(opts)
         side = M.generate_collisionobject("side", scale, opts.player_units),
         player_collection = M.generate_legacy_player_collection(scale),
         spine_collection = M.generate_spine_collection(scale),
-        bone_body = M.generate_bone_collisionobject("body", scale, opts.player_units),
+        bone_body = M.generate_bone_collisionobject("body", scale, opts.player_units, hurtbox),
         bone_foot = M.generate_bone_collisionobject("foot", scale, opts.player_units),
         bone_head = M.generate_bone_collisionobject("head", scale, opts.player_units),
     }
@@ -541,6 +554,7 @@ function M.apply(opts)
     end
 
     local unit_factor = opts.player_units == 1 and 1 / 1.75 or 1
+    local hurtbox_width, hurtbox_height = Geometry.body_hurtbox(scale, opts.player_units, hurtbox)
     return {
         written = written,
         scale = scale,
@@ -550,8 +564,8 @@ function M.apply(opts)
         collider_half_width = M.BASE.main.half_width * scale * unit_factor,
         collider_half_height = M.BASE.main.half_height * scale * unit_factor,
         spine_visual_scale = scale,
-        bone_body_half_width = M.BASE.bone_body.half_width * scale * unit_factor,
-        bone_body_half_height = M.BASE.bone_body.half_height * scale * unit_factor,
+        bone_body_half_width = hurtbox_width,
+        bone_body_half_height = hurtbox_height,
     }
 end
 
@@ -606,6 +620,12 @@ function M.stage(opts)
     assert(old_scale >= M.MIN_SCALE and old_scale <= M.MAX_SCALE, "Invalid previous player resource scale")
     local body_changed = player.collider_half_width ~= previous.collider_half_width
         or player.collider_half_height ~= previous.collider_half_height
+    local hurtbox, old_hurtbox = body_hurtbox(player), body_hurtbox(previous)
+    if manifest_text then old_hurtbox = previous.body_hurtbox or {}
+    elseif opts.force_geometry then old_hurtbox = {} end
+    local hurtbox_changed = (hurtbox.half_width or 0) ~= (old_hurtbox.half_width or 0)
+        or (hurtbox.half_height or 0) ~= (old_hurtbox.half_height or 0)
+        or (hurtbox.offset_y or 0) ~= (old_hurtbox.offset_y or 0)
     local kinds = {
         ["player_sprite.go"]="sprite", ["collisionobject.collisionobject"]="main",
         ["collisionobject_compact.collisionobject"]="compact",
@@ -621,23 +641,36 @@ function M.stage(opts)
         write_if_changed = function(path, scaffold)
             local kind = assert(kinds[path:match("[^/]+$")])
             local original = read(path)
-            if original and scale == old_scale and kind ~= "compact"
+            -- Compact Form resizes the body hurtbox by its shape name; name an older box.
+            local unnamed = kind == "bone_body" and original and not original:find('id: "body"', 1, true)
+            if original and scale == old_scale and kind ~= "compact" and not unnamed
+                and not (kind == "bone_body" and hurtbox_changed)
                 and not ((kind == "main" or kind == "sprite") and (body_changed or opts.force_geometry)) then return false end
             local source = original or scaffold
+            if kind == "bone_body" and (not original
+                or original == M.generate_bone_collisionobject("body", old_scale, player_units, old_hurtbox)) then
+                -- Keep the standard resource in its canonical format, including when
+                -- returning to the defaults. Patch customized resources in place.
+                local content = M.generate_bone_collisionobject("body", scale, player_units, hurtbox)
+                if content ~= original then files[#files+1] = { path=path:sub(#base+2), content=content } end
+                return false
+            end
             if kind == "compact" then
                 -- Derive masks, centre and depth from the creator's standing box.
                 -- Always refresh: ratio-only edits are not manifest geometry changes.
                 source = read(base .. "/game/player/collisionobject.collisionobject")
                     or M.generate_collisionobject("main", old_scale, player_units)
             end
-            local ok, content = pcall(Patch.patch, kind, source, old_scale, player)
+            local ok, content = pcall(Patch.patch, kind, source, old_scale, player, player_units)
             assert(ok, "Cannot scale customized resource " .. path .. ": " .. tostring(content))
             if content ~= original then files[#files+1] = { path=path:sub(#base+2), content=content } end
             return false
         end,
     })
     local manifest = { version=1, player_units=player_units, player={ player_scale=scale,
-        collider_half_width=player.collider_half_width, collider_half_height=player.collider_half_height } }
+        collider_half_width=player.collider_half_width, collider_half_height=player.collider_half_height,
+        body_hurtbox={ half_width=hurtbox.half_width or 0, half_height=hurtbox.half_height or 0,
+            offset_y=hurtbox.offset_y or 0 } } }
     files[#files+1] = { path="config/player_resources_generated.lua",
         content="-- Generated resource dimensions for repeatable player scaling. Do not edit.\n"
             .. "-- player_units records the pixel-unit generation; unitless version, safe 1 or 2.\nreturn "

@@ -44,6 +44,7 @@ if false then
     require("developer.config.quests")
     require("developer.config.goals")
     require("developer.config.countdowns")
+    require("developer.config.world_colors")
     require("developer.config.npc_settings")
     require("developer.config.random_drops")
     require("developer.config.performance_budgets")

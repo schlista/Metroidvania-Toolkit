@@ -20,5 +20,6 @@ return {
         bestiary = {weight=0, order=80}, -- Distinct recorded species/bosses in the published census.
         guardians = {weight=0, order=90}, -- Persistent, never-respawning placed enemies.
         trials = {weight=0, order=100}, -- Cleared Combat Trials in published rooms; optional, outside ordinary collectible counts.
+        colors = {weight=0, order=110}, -- Collected Color Orbs in published rooms while Colour restoration is enabled. Grant rewards add colour levels without counting as orbs.
     },
 }

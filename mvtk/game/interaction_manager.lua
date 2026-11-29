@@ -5,6 +5,7 @@
 
 local Util = require "mvtk.core.util"
 local Presentation = require "mvtk.tiled.object_presentation"
+local PresenceHold = require "mvtk.world.presence_hold"
 
 local M = {}
 
@@ -31,7 +32,7 @@ local function url_key(url)
     return resolved.socket .. "|" .. resolved.path .. "|" .. tostring(resolved.fragment)
 end
 
-local function ensure_entry(url)
+local function ensure_entry(url, priority_if_missing)
     local key = url_key(url)
     if not key then return nil end
     local entry = interactions[key]
@@ -42,7 +43,7 @@ local function ensure_entry(url)
             url = resolved,
             go_url = go_url,
             range = DEFAULT_RANGE,
-            priority = DEFAULT_PRIORITY,
+            priority = tonumber(priority_if_missing) or DEFAULT_PRIORITY,
             label = nil,
             get_position = nil,
             tags = nil,
@@ -101,7 +102,7 @@ end
 
 function M.update(url, opts)
     if not opts then return end
-    local entry = ensure_entry(url)
+    local entry = ensure_entry(url, opts.priority_if_missing)
     if not entry then return end
     M.register(url, opts)
 end
@@ -124,6 +125,21 @@ local function default_range(opts, entry)
     return DEFAULT_RANGE
 end
 
+-- Whether an entry is offered: while the player carries something (opts.carrying = { kind, carry_id }) only
+-- the places that take it (tags.carry_target, e.g. an empty Socket, with its accepts and accepts_id), and
+-- otherwise everything but those. What he holds comes first until his hands are free (mvtk/player/carry.lua).
+local function offered(entry, opts)
+    local tags = entry.tags
+    local target = type(tags) == "table" and tags.carry_target == true
+    local carrying = opts and opts.carrying
+    if not carrying then return not target end
+    if not target then return false end
+    local accepts = tags.accepts or "any"
+    if accepts ~= "any" and accepts ~= "" and accepts ~= carrying.kind then return false end
+    local accepts_id = tags.accepts_id or ""
+    return accepts_id == "" or accepts_id == carrying.carry_id
+end
+
 -- The player peeks every frame for the HUD prompt, so this search stays silent.
 local function find_best(world_pos, opts)
     if not world_pos then return nil end
@@ -131,7 +147,7 @@ local function find_best(world_pos, opts)
     local best_entry, best_dist_sq, best_priority = nil, math.huge, -math.huge
     for _, entry in pairs(interactions) do
         local target_go = entry and (entry.go_url or entry.url)
-        if target_go and go.exists(target_go) then
+        if target_go and offered(entry, opts) and go.exists(target_go) then
             local pos = entry_position(entry)
             if pos then
                 local range = default_range(opts, entry)
@@ -141,6 +157,7 @@ local function find_best(world_pos, opts)
                 -- hit test: a player's origin can sit above a small floor prop.
                 local inside = Presentation.contains(target_go, world_pos)
                 if not Presentation.is_removed(target_go)
+                    and not PresenceHold.is_held(target_go)
                     and (inside == true or dist_sq <= (range * range)) then
                     local priority = entry.priority or 0
                     if priority > best_priority or (priority == best_priority and dist_sq < best_dist_sq) then

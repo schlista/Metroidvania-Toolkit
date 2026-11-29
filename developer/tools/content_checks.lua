@@ -4,9 +4,14 @@
 --
 --   creator_bindings_invalid       error    invalid fresh defaults or creator controls
 --   player_size_out_of_proportion  warning  standing collider unusually tall or short in tiles
+--   player_hurtbox_out_of_proportion  warning  Spine body hurtbox unusually tall or short in tiles
 --   charm_pickup_while_off         warning  disabled charm stays in place
 --   weapon_pickup_while_off        warning  disabled weapon stays in place
 --   powerup_pickup_while_off       warning  disabled power-up stays in place
+--   color_orb_levels_invalid       error    orb levels are outside the channel's whole-number range
+--   color_orb_while_off            warning  disabled colour orb stays in place
+--   color_channel_unreachable      warning  placed orbs and configured rewards supply too few levels
+--   color_channel_oversupplied     warning  placed orbs and configured rewards supply more levels than the channel uses
 --   ability_pickup_starts_unlocked   warning  pickup deletes itself on a new game
 --   boss_without_arena               info     boss starts when the player enters its room
 --                                             (the whole room is the fight area)
@@ -27,6 +32,8 @@
 --   boss_pulse_without_arena         warning  attack has no arena to pulse
 --   boss_pulse_hazard_unreachable    warning  no reachable attack or phase can pulse a hazard
 --   boss_attack_arena_fit            warning  attack geometry cannot fit its arena or room
+--   boss_clip_windup_compressed      warning  a clip wind-up exceeds the attack's warning
+--   boss_cue_sound_unknown          error    a boss cue has no matching sound-bank ID
 --   boss_ground_motion_fields_off    info     authored movement fields require Ground motion
 --   gate_energy_unaffordable         warning  energy cost above the player's max energy
 --   gate_energy_off                  error/warning  energy gate while energy starts off
@@ -54,6 +61,7 @@
 --   catalog_value_unknown           error/warning  value removed from its dropdown
 --   random_drops_empty_pool       warning  enabled random drops have no eligible catalog family
 --   enemy_loot_table_unknown      warning  enemy Loot table names no configured entry
+--   enemy_speed_mult_ignored      warning  placed Enemy speeds keep their typed values
 --   enemy_default_archetype_unknown warning  published default preset was removed
 --   guard_never_breaks             info     guard has no breaking tags
 --   armor_tag_never_emitted        warning  armor requires a tag no hit emits
@@ -82,8 +90,10 @@
 --   economy_sell_share_range        error    invalid store sale share
 --   economy_sell_above_buy          warning  selling one item exceeds its catalog cost
 --   economy_sellable_required_item  warning  gate requires an item players can sell
---   presence_condition_invalid     error    appear_when / remove_when does not parse
+--   presence_condition_invalid     error    appear_when / remove_when / Color Orb reveal_when does not parse
 --   presence_timing_invalid        error    presence_timing is not enter or live
+--   presence_appears_on_rebuild     warning  live appear_when on an unsupported object type
+--   encounter_spawn_live_appearance error    an Encounter Spawn cannot use live appear_when
 --   state_layer_forbidden          error    world-state tile layer is a control, tag, parallax or
 --                                           duplicate layer, or state_collision is not auto/none
 --   state_layer_referenced         error    an object field reads the world-state layer by name
@@ -293,11 +303,82 @@ local function check_enemy_loot_tables(index, cfg, issue)
     end
 end
 
+-- These patterns can still use inherited base speed when all placeable
+-- speeds are typed. Ambush can hand off to another movement pattern.
+local PATTERNS_WITH_INHERITED_SPEED = {
+    ambush = true, swarm = true, hop = true, ghost_float = true, jump_attack = true,
+    patrol_horizontal = true, patrol_vertical = true, ground_patrol_chase = true,
+    flee_player = true, zigzag_move = true,
+}
+
+local function can_rule_out_inherited_enemy_speed(props, cfg, overrides)
+    local defaults = require("mvtk.enemies.enemy_respawn_policy").effective_defaults(
+        cfg.enemy_defaults, cfg.creator_settings)
+    local preset = require("mvtk.enemies.enemy_type_overlay").resolve_with_archetype(
+        props.enemy_type, props.archetype, cfg.enemy_types or {}, cfg.enemy_skins or {},
+        {default_archetype = defaults.default_archetype})
+    if not preset then return false end
+    local placed = overrides.normalize(props)
+    if placed.patrol_route or (placed.leash_distance or preset.leash_distance or defaults.leash_distance or 0) > 0
+        or (placed.champion and placed.champion_enrage_pattern) then return false end
+    local behavior = preset.behavior
+        or overrides.DEFAULT_BEHAVIOR_BY_TYPE[(placed.archetype or ""):lower()]
+        or overrides.DEFAULT_BEHAVIOR_BY_TYPE[(placed.enemy_type or ""):lower()]
+    local resolver = require "mvtk.enemies.enemy_behavior_resolver"
+    local resolved = resolver.resolve({
+        behavior = behavior, grounded_movement = preset.grounded_movement,
+        movement = placed.movement, attack_pattern = placed.attack_pattern, attack_pattern2 = placed.attack_pattern2,
+    })
+    if #resolved.unknown > 0 or #resolved.patterns == 0 then return false end
+    for _, pattern in ipairs(resolved.patterns) do
+        if PATTERNS_WITH_INHERITED_SPEED[pattern]
+            or (pattern == "dash_attack" and (tonumber(preset.dash_speed) or 0) > 0) then return false end
+    end
+    return true
+end
+
+local function check_enemy_speed_multipliers(index, cfg, issue)
+    local Overrides = require "mvtk.enemies.enemy_overrides"
+    for _, object in ipairs(index.objects or {}) do
+        if object.type == "enemy" and object.visible ~= false and object.top_level ~= false
+            and (not cfg.published_rooms or cfg.published_rooms[object.room]) then
+            local props = Overrides.flatten_tiled_properties(object.properties or {})
+            local speed_mult = tonumber(props.speed_mult or props.speed_multiplier)
+            local chase_mult = tonumber(props.chase_speed_mult)
+            local chase_speed = tonumber(props.chase_speed) or 0
+            local multipliers, speeds = {}, {}
+            if speed_mult and speed_mult > 0 and speed_mult ~= 1 then
+                for _, key in ipairs(Overrides.PLACED_SPEED_KEYS) do
+                    local speed = tonumber(props[key])
+                    if not speed or speed <= 0 then break end
+                    speeds[#speeds + 1] = key .. " (" .. speed .. " px/s)"
+                end
+                if #speeds == #Overrides.PLACED_SPEED_KEYS and can_rule_out_inherited_enemy_speed(props, cfg, Overrides) then
+                    multipliers[#multipliers + 1] = "speed_mult (" .. speed_mult .. ")"
+                else
+                    speeds = {}
+                end
+            end
+            if chase_mult and chase_mult > 0 and chase_mult ~= 1 and chase_speed > 0 then
+                multipliers[#multipliers + 1] = "chase_speed_mult (" .. chase_mult .. ")"
+                if #speeds == 0 then speeds[1] = "chase_speed (" .. chase_speed .. " px/s)" end
+            end
+            if #multipliers > 0 then
+                local verb = #multipliers == 1 and " has" or " have"
+                issue("warning", "enemy_speed_mult_ignored", object, "chase_speed",
+                    table.concat(multipliers, " and ") .. verb .. " no inherited speeds to scale. This Enemy uses the final typed values "
+                        .. table.concat(speeds, ", ") .. " before Elite.",
+                    "Clear the listed multipliers to remove this warning.")
+            end
+        end
+    end
+end
+
 -- One contextual diagnostic per bad entry; callers provide already-loaded data.
 function M.check_grant_text(diags, where, field, value, env, code, fix)
     local ok, found = require("mvtk.game.grant_spec").validate(value, env)
     for _, d in ipairs(found) do
-        diags[#diags + 1] = { severity = d.severity, code = code or d.code, grant_code = d.code,
+        diags[#diags + 1] = { severity = d.severity, code = d.code == "grant_color_off" and d.code or code or d.code, grant_code = d.code,
             message = d.message, entry = d.entry, file = where.file, room = where.room,
             layer = where.layer, object_id = where.object_id, property = field,
             fix = fix or "In Tiled, select this object in View > Views and Toolbars > Objects, correct " .. field
@@ -593,15 +674,58 @@ local function check_boss_arena_body(object, preset, defaults, arena, report)
 end
 
 local function check_boss_attack_authoring(index, cfg, issue)
-    if not cfg.boss_attack_patterns or not cfg.boss_movesets then return end
     local Scheduler = require "mvtk.bosses.attack_scheduler"
     local Scale = require "mvtk.bosses.attack_scale"
     local Schema = require "mvtk.bosses.attack_pattern_schema"
     local Confinement = require "mvtk.bosses.boss_confinement"
+    local Clips = require "mvtk.bosses.boss_clips"
     local Util = require "mvtk.core.util"
+    local EnemyScale = require "mvtk.enemies.enemy_scale"
     local schedule_defaults = require "mvtk.bosses.attack_schedule_defaults"
     local types, defaults = cfg.boss_types or {}, cfg.boss_defaults or {}
-    local patterns = cfg.boss_attack_patterns
+    -- The editor has fresh authoring data and no engine globals. Resolve its
+    -- factor with the same calculation as the compiled enemy defaults.
+    local enemy = cfg.enemy_defaults or require "developer.config.enemy_defaults"
+    local creator = cfg.creator_settings
+    local override = creator and creator.published and creator.overrides and creator.overrides.enemy_defaults
+    local world_factor = EnemyScale.factor(override and override.world_scale or enemy.world_scale,
+        enemy.world_scale_reference_tile, (cfg.tile_settings or {}).height)
+    local default_warning = defaults.telegraph_time or require("developer.config.boss_defaults").telegraph_time
+    local patterns = cfg.boss_attack_patterns or {}
+    local movesets_config = cfg.boss_movesets or {}
+    local sound_ids = (cfg.sound_bank or {}).sfx or {}
+    local function inspect_cues(where, path, label, list)
+        for slot, cue in ipairs(type(list) == "table" and list or {}) do
+            local id = type(cue) == "table" and cue.sound
+            if type(id) == "string" and id:match("%S") and sound_ids[id] == nil then
+                issue("error", "boss_cue_sound_unknown", where, path .. "[" .. slot .. "].sound",
+                    label .. " cue " .. slot .. " (" .. path .. ") names unknown sound '" .. id .. "'.",
+                    "Choose a sound effect ID from developer/config/sound_bank.lua.")
+            end
+        end
+    end
+    local type_source = {file = "developer/config/boss_types.lua"}
+    for name, preset in pairs(types) do
+        if type(preset) == "table" then
+            local label = "Boss type '" .. name .. "'"
+            for clip, timing in pairs(type(preset.clips) == "table" and preset.clips or {}) do
+                if type(timing) == "table" then
+                    inspect_cues(type_source, name .. ".clips." .. tostring(clip) .. ".cues", label, timing.cues)
+                end
+            end
+            for event, list in pairs(type(preset.cues) == "table" and preset.cues or {}) do
+                inspect_cues(type_source, name .. ".cues." .. tostring(event), label, list)
+            end
+            for slot, phase in ipairs(type(preset.phases) == "table" and preset.phases or {}) do
+                local transition = type(phase) == "table" and phase.transition
+                if type(transition) == "table" then
+                    inspect_cues(type_source, name .. ".phases." .. slot .. ".transition.cues", label, transition.cues)
+                end
+            end
+        end
+    end
+    if not cfg.boss_attack_patterns or not cfg.boss_movesets then return end
+    local assigned_patterns, assigned_movesets, checked_cues = {}, {}, {}
     local effects = cfg.status_effects and (cfg.status_effects.effects or {})
     local configured = cfg.boss_arenas or {}
     configured = configured.arenas or configured
@@ -725,7 +849,7 @@ local function check_boss_attack_authoring(index, cfg, issue)
         inspect_hazard_blocks(where, name, "Attack '" .. name .. "'", pattern)
     end
     local moveset_source = {file = "developer/config/boss_movesets.lua"}
-    for name, moveset in pairs(cfg.boss_movesets) do
+    for name, moveset in pairs(movesets_config) do
         for slot, entry in ipairs(type(moveset) == "table" and type(moveset.entries) == "table" and moveset.entries or {}) do
             if type(entry) == "table" then
                 inspect_hazard_blocks(moveset_source, name .. ".entries." .. slot .. ".overrides",
@@ -779,7 +903,7 @@ local function check_boss_attack_authoring(index, cfg, issue)
 
         local name = boss_moveset_name(phase.moveset)
         local property = prefix .. (name and "moveset" or phase.attack_property or "attacks")
-        local moveset = name and cfg.boss_movesets[name]
+        local moveset = name and movesets_config[name]
         if name and moveset == nil then
             if checks.assignment and where.type ~= "boss_phase" then
                 report("error", "boss_moveset_unknown", where, property, subject .. " uses unknown moveset '" .. name .. "'.",
@@ -799,6 +923,8 @@ local function check_boss_attack_authoring(index, cfg, issue)
         end
 
         local boss_config = Util.merge(preset, placement)
+        local factor = Scale.factor(boss_config, world_factor)
+        if name then moveset = Scale.for_moveset(moveset, factor) end
         local map = checks.map
         local width = arena and arena.width
             or map and (tonumber(map.width) or 0) * (tonumber(map.tilewidth) or 0)
@@ -818,7 +944,8 @@ local function check_boss_attack_authoring(index, cfg, issue)
             local base = patterns[attack]
             if type(base) ~= "table" then return nil end
             local pattern = Scale.for_boss(base, boss_config, phase,
-                (cfg.creator_boss_patterns or {})[attack], tonumber((cfg.tile_settings or {}).width))
+                (cfg.creator_boss_patterns or {})[attack], factor, defaults)
+            if overrides and overrides.cues ~= nil then pattern.cues = nil end
             return Util.deep_merge(pattern, overrides)
         end
         local function usable_pattern(attack, overrides)
@@ -832,7 +959,8 @@ local function check_boss_attack_authoring(index, cfg, issue)
             local authored = (cfg.boss_behaviors or {})[key]
             local weights = Util.merge(schedule_defaults.behaviors[key], type(authored) == "table" and authored or nil)
             moveset = Scheduler.implicit(boss_attacks(phase.attacks), weights, usable_pattern,
-                {attack_range = phase.attack_range or preset.attack_range or defaults.attack_range,
+                {attack_range = (where.type == "boss_phase" and phase.attack_range)
+                        or (phase.attack_range or preset.attack_range or defaults.attack_range or schedule_defaults.attack_range) * factor,
                     defaults = defaults, effects = effects})
         end
         if checks.range then
@@ -841,7 +969,8 @@ local function check_boss_attack_authoring(index, cfg, issue)
                 return pattern and not fit_failure(pattern)
             end
             local warning = Scheduler.coverage_warning(subject .. " using " .. (name or "the Attacks list"),
-                moveset, profile, arena and arena.width, phase.leash_radius, usable)
+                moveset, profile, (arena and arena.width) or schedule_defaults.coverage_distance * factor,
+                (tonumber(phase.leash_radius) or 0) * (where.type == "boss_phase" and 1 or factor), usable)
             if warning then
                 report("warning", "boss_moveset_dead_zone", where, property, warning,
                     "Give this phase an attack or gap closer that can reach across the missing distance band.")
@@ -889,12 +1018,54 @@ local function check_boss_attack_authoring(index, cfg, issue)
             end
         end
 
-        local function inspect_pattern(raw, attack, visiting)
+        local phase_warning_scale = tonumber(phase.telegraph_scale) or 1
+        if where.object_id and phase_warning_scale <= 0 then phase_warning_scale = 1 end
+        phase_warning_scale = math.max(0, phase_warning_scale)
+        local clip_boss = {config = boss_config}
+        local function inspect_clip(pattern, attack_label, warning)
+            local clip, windup = Clips.windup(clip_boss, pattern)
+            if not clip or windup <= warning then return end
+            local rate = Clips.plan(warning, windup).rate
+            local playback = warning == 0 and "starts at launch at 1x speed because the warning is zero"
+                or ("plays at " .. tostring(rate) .. "x speed to fit the warning")
+            report("warning", "boss_clip_windup_compressed", where, property,
+                attack_label .. ", whose clip '" .. clip .. "' " .. playback .. ".",
+                "Shorten the clip wind-up or give the attack a longer warning if you want the clip to play at its original speed.")
+        end
+
+        if name then assigned_movesets[name] = true end
+        local function inspect_pattern(raw, attack, visiting, warning_scale, path)
             if type(raw) ~= "table" then return end
             local pattern = Schema.resolve(Util.deep_copy(raw), defaults, nil, effects) or raw
             if type(pattern) ~= "table" then return end
             local kind = pattern.type
             local attack_label = subject .. " uses attack '" .. attack .. "'"
+            assigned_patterns[attack] = true
+            local cue_label = "Boss type '" .. (checks.boss_type or "default_boss") .. "' uses attack '" .. attack .. "'"
+            local function check(list, cue_path)
+                if type(list) ~= "table" then return end
+                local key = cue_label .. cue_path
+                for _, cue in ipairs(list) do
+                    key = key .. "|" .. tostring(type(cue) == "table" and cue.sound)
+                end
+                if checked_cues[key] then return end
+                checked_cues[key] = true
+                inspect_cues(where, cue_path, cue_label, list)
+            end
+            check(pattern.cues, path .. ".cues")
+            if warning_scale then
+                local warning = (tonumber(pattern.telegraph_time) or default_warning) * warning_scale
+                inspect_clip(pattern, attack_label, warning)
+            end
+            if kind == "melee" and type(pattern.followup_strikes) == "table" then
+                for slot, strike in ipairs(pattern.followup_strikes) do
+                    if type(strike) == "table" then check(strike.cues, path .. ".followup_strikes." .. slot .. ".cues") end
+                    if type(strike) == "table" and type(strike.telegraph_time) == "number" and strike.telegraph_time > 0 then
+                        inspect_clip({animation = strike.animation or pattern.animation, clip_windup = strike.clip_windup},
+                            attack_label .. " follow-up strike " .. slot, strike.telegraph_time)
+                    end
+                end
+            end
             local _, fit = fit_failure(pattern)
             if fit then
                 report("warning", "boss_attack_arena_fit", where, property, attack_label .. ", which cannot fit: " .. fit .. ".",
@@ -965,7 +1136,7 @@ local function check_boss_attack_authoring(index, cfg, issue)
                 end
             end
 
-            local function visit_child(child, options, replace_fields)
+            local function visit_child(child, options, replace_fields, warn_follow_up, child_path)
                 if not child or visiting[child] then return end
                 local child_pattern = scaled(child, not replace_fields and options or nil)
                 if not child_pattern then return end
@@ -974,32 +1145,42 @@ local function check_boss_attack_authoring(index, cfg, issue)
                         if key ~= "pattern" then child_pattern[key] = Util.deep_copy(value) end
                     end
                 end
+                local legacy = child_pattern.type == "special" or child_pattern.type == "hazard"
+                local warns = warn_follow_up or (replace_fields and (legacy or child_pattern.warn_in_combo))
+                local override_after_scale = options and options.telegraph_time ~= nil
+                    and (not replace_fields or (options.special == nil and options.hazard == nil))
                 visiting[child] = true
-                inspect_pattern(child_pattern, child, visiting)
+                inspect_pattern(child_pattern, child, visiting,
+                    warns and (override_after_scale and 1 or phase_warning_scale), child_path)
                 visiting[child] = nil
             end
             if kind == "combo" and type(pattern.combo) == "table" then
-                for _, step in ipairs(pattern.combo) do
+                for slot, step in ipairs(pattern.combo) do
                     if type(step) == "table" then
-                        if step.pattern then visit_child(step.pattern, step, true)
-                        else inspect_pattern(step, attack, visiting) end
+                        local step_path = path .. ".combo." .. slot
+                        if step.pattern then visit_child(step.pattern, step, true, false, step_path)
+                        else
+                            local warns = step.warn_in_combo or step.type == "special" or step.type == "hazard"
+                            inspect_pattern(step, attack, visiting, warns and step.telegraph_time and 1, step_path)
+                        end
                     end
                 end
             elseif kind == "reposition" and type(pattern.reposition) == "table" then
-                visit_child(pattern.reposition["then"], pattern.reposition.then_overrides)
+                visit_child(pattern.reposition["then"], pattern.reposition.then_overrides, false,
+                    pattern.reposition.warn_follow_up == true, path .. ".reposition.then")
             end
         end
         for _, entry in ipairs(moveset.entries) do
             local pattern = scaled(entry.attack, entry.overrides)
             if pattern then
                 -- Report unknown status even when schema validation prevents the cast.
-                inspect_pattern(pattern, entry.attack, {[entry.attack] = true})
+                inspect_pattern(pattern, entry.attack, {[entry.attack] = true}, phase_warning_scale, entry.attack)
             end
         end
     end
 
-    local type_source = {file = "developer/config/boss_types.lua"}
     local function type_phase(preset_name, phase, slot, preset, placement, arena, checks)
+        checks.boss_type = preset_name
         inspect_phase(type_source, preset_name .. ".phases." .. slot .. ".",
             "Boss type '" .. preset_name .. "' phase " .. slot, phase, preset, placement, arena, checks)
     end
@@ -1047,12 +1228,13 @@ local function check_boss_attack_authoring(index, cfg, issue)
             end
             inspect_phase(marker, "", label(marker) .. " (phase " .. slot .. " of Boss '"
                     .. (boss.id or boss.name or tostring(where.object_id)) .. "')", phase, preset, p, boss.arena,
-                {assignment = true, ground_fields = true, range = true, pulses = true, transition = slot > 1, map = where.map})
+                {assignment = true, ground_fields = true, range = true, pulses = true, transition = slot > 1,
+                    map = where.map, boss_type = boss.name})
         end
         if #matching == 0 and #fallback > 0 then
             inspect_phase(where, "", "Boss object " .. where.object_id .. " in room '" .. where.room .. "' phase 1",
                 {attacks = fallback, attack_property = "attack_pattern_ids"}, preset, p, boss.arena,
-                {assignment = true, range = true, pulses = true, map = where.map})
+                {assignment = true, range = true, pulses = true, map = where.map, boss_type = boss.name})
         elseif #matching == 0 then
             local name = types[boss.name] and boss.name or "default_boss"
             used_presets[name] = true
@@ -1067,7 +1249,8 @@ local function check_boss_attack_authoring(index, cfg, issue)
             local def = marker.properties or {}
             local preset = types[preset_name(def)] or {}
             -- An unlinked phase has no effective Ground motion or arena to pulse.
-            inspect_phase(marker, "", label(marker), def, preset, {}, nil, {assignment = true})
+            inspect_phase(marker, "", label(marker), def, preset, {}, nil,
+                {assignment = true, boss_type = preset_name(def)})
         end
     end
     local names = {}
@@ -1080,6 +1263,36 @@ local function check_boss_attack_authoring(index, cfg, issue)
                 local unplaced = not used_presets[name]
                 type_phase(name, phase, slot, preset, {}, nil,
                     {assignment = true, ground_fields = unplaced, range = unplaced})
+            end
+        end
+    end
+    -- Unused entries still need valid sound IDs before they can be assigned.
+    local function inspect_unused(where, path, label, pattern)
+        if type(pattern) ~= "table" then return end
+        inspect_cues(where, path .. ".cues", label, pattern.cues)
+        for _, field in ipairs({"combo", "followup_strikes"}) do
+            for slot, child in ipairs(type(pattern[field]) == "table" and pattern[field] or {}) do
+                inspect_unused(where, path .. "." .. field .. "." .. slot, label, child)
+            end
+        end
+        local reposition = pattern.reposition
+        if type(reposition) == "table" then
+            inspect_unused(where, path .. ".reposition.then_overrides", label, reposition.then_overrides)
+        end
+    end
+    for name, pattern in pairs(patterns) do
+        if not assigned_patterns[name] then
+            local where = (cfg.creator_boss_patterns or {})[name] and pattern_source or framework_source
+            inspect_unused(where, name, "Attack '" .. name .. "'", pattern)
+        end
+    end
+    for name, moveset in pairs(movesets_config) do
+        if not assigned_movesets[name] and type(moveset) == "table" and type(moveset.entries) == "table" then
+            for slot, entry in ipairs(moveset.entries) do
+                if type(entry) == "table" then
+                    inspect_unused(moveset_source, name .. ".entries." .. slot .. ".overrides",
+                        "Moveset '" .. name .. "'", entry.overrides)
+                end
             end
         end
     end
@@ -2434,10 +2647,12 @@ end
 -- presence_timing names a supported timing. Plain properties on any object.
 local function check_presence(index, cfg, issue)
     local Condition = require "mvtk.world.presence_condition"
+    local HoldTypes = require "mvtk.world.presence_hold_types"
+    local fields, orb_fields = {"appear_when", "remove_when"}, {"appear_when", "remove_when", "reveal_when"}
     for _, o in ipairs(index.objects or {}) do
         local p = o.properties or {}
         if o.visible ~= false then
-            for _, field in ipairs({"appear_when", "remove_when"}) do
+            for _, field in ipairs(o.type == "color_orb" and orb_fields or fields) do
                 local value = p[field]
                 if value ~= nil then
                     local _, err
@@ -2454,7 +2669,17 @@ local function check_presence(index, cfg, issue)
             if timing ~= "" and timing ~= "enter" and timing ~= "live" then
                 issue("error", "presence_timing_invalid", o, "presence_timing",
                     "presence_timing '" .. timing .. "' is not enter or live.",
-                    "Set presence_timing to enter (the default: change on the next room entry) or live (remove at once).")
+                    "Set presence_timing to enter (change on the next room entry) or live (change at once for supported conditions).")
+            elseif timing == "live" and type(p.appear_when) == "string" and not Condition.is_blank(p.appear_when) then
+                if o.type == "encounter_spawn" then
+                    issue("error", "encounter_spawn_live_appearance", o, "appear_when",
+                        "An Encounter Spawn supplies a wave and cannot use live appear_when.",
+                        "Remove appear_when from the Encounter Spawn. For an enemy that wakes independently, place an Enemy with live timing.")
+                elseif not HoldTypes.supports(o.type) then
+                    issue("warning", "presence_appears_on_rebuild", o, "presence_timing",
+                        "This " .. tostring(o.type) .. " will appear when its room is next built, not at once. Live appearing does not support it yet.",
+                        "Leave it, or paint the change on a world-state tile layer, which changes at once.")
+                end
             end
         end
     end
@@ -2794,11 +3019,28 @@ local function check_player_size(cfg, issue)
     -- Match runtime_settings.get_player_settings and the standing-box baker:
     -- the manifest records previous bake geometry, not a second scale factor.
     local player = require("mvtk.player.player_scale").apply(cfg.player)
-    local half_height = tonumber(player.collider_half_height)
+    local game_player = (cfg.game_config or {}).player or {}
+    local spine = tostring(player.player_type or game_player.player_type or ""):lower() == "spine"
+    local half_height
+    if spine then
+        if (game_player.spine_physics or {}).enabled == false then return end
+        local _, height = require("mvtk.player.collider_geometry").body_hurtbox(
+            player.player_scale, cfg.player.units_version, (cfg.player.spine_physics or {}).body_hurtbox)
+        half_height = height
+    else
+        half_height = tonumber(player.collider_half_height)
+    end
     if not half_height or half_height <= 0 then return end
     local pixels = half_height * 2
     local tiles = pixels / tile_height
     if tiles >= limits.min_height_tiles and tiles <= limits.max_height_tiles then return end
+    if spine then
+        issue("warning", "player_hurtbox_out_of_proportion", {file="developer/config/player_settings.lua"}, "spine_physics.body_hurtbox.half_height",
+            "Your hero's hurtbox is " .. player_size_number(tiles, 10) .. " tiles tall ("
+                .. player_size_number(pixels, 1) .. " px on " .. player_size_number(tile_height, 1)
+                .. " px tiles). If your Spine hero is taller or shorter, open Project ▸ Game Settings… ▸ Player art and set Hurtbox half-height.")
+        return
+    end
     local field = require("mvtk.core.creator_settings_model").fields.player_scale
     local target = player.player_scale * limits.target_height_tiles / tiles
     -- Floor to the field step so the suggestion stays at or below the target.
@@ -2812,6 +3054,125 @@ local function check_player_size(cfg, issue)
             .. " and set Player size to about " .. player_size_number(suggestion, 100) .. ".")
 end
 
+-- The grapple rope's hand bone (player_actions.lua grapple rope_hand_bone; a value in player_settings.lua
+-- grapple is read first, as the rope does). At run time a bone that cannot be found falls back to
+-- rope_hand_offset and the game's log says so once; Prepare & Check says it here, in creator words.
+-- cfg.spine_hero_rig: {file=, names=} from relationship_project.spine_hero_bones, nil when unread.
+local function check_rope_hand_bone(cfg, issue)
+    local in_settings = ((cfg.player or {}).grapple or {}).rope_hand_bone
+    local bone = in_settings
+    if bone == nil then bone = ((cfg.player_actions or {}).grapple or {}).rope_hand_bone end
+    if type(bone) ~= "string" or bone == "" then return end
+    local where = {file = in_settings ~= nil and "developer/config/player_settings.lua" or "developer/config/player_actions.lua"}
+    local game_player = (cfg.game_config or {}).player or {}
+    local kind = tostring((cfg.player or {}).player_type or game_player.player_type or ""):lower()
+    if kind ~= "spine" then
+        issue("warning", "rope_hand_bone_not_spine", where, "grapple.rope_hand_bone",
+            "The grapple rope's hand bone '" .. bone .. "' only works for a Spine hero. Your hero is a sprite hero, so the rope starts at rope_hand_offset.",
+            "Set rope_hand_bone to \"\" and place the rope with rope_hand_offset, or choose your Spine hero in Project ▸ Game Settings… ▸ Player art.")
+        return
+    end
+    local rig = cfg.spine_hero_rig
+    if type(rig) ~= "table" or type(rig.names) ~= "table" or rig.names[bone] then return end
+    issue("warning", "rope_hand_bone_missing", where, "grapple.rope_hand_bone",
+        "The grapple rope's hand bone '" .. bone .. "' is not a bone of your Spine hero (" .. tostring(rig.file)
+            .. "), so the rope starts at rope_hand_offset.",
+        "Set rope_hand_bone to the name of the bone of the hand that holds the rope, exactly as your Spine project names it, or to \"\", then run Prepare & Check.")
+end
+
+-- The arm IK constraints the grapple aims at the hook (rope_aim_ik, read like rope_hand_bone). At run time a
+-- name the rig lacks is skipped and the game's log says so once; Prepare & Check says it here.
+local function check_rope_aim_ik(cfg, issue)
+    local in_settings = ((cfg.player or {}).grapple or {}).rope_aim_ik
+    local names = in_settings
+    if names == nil then names = ((cfg.player_actions or {}).grapple or {}).rope_aim_ik end
+    if type(names) ~= "table" or names[1] == nil then return end
+    local where = {file = in_settings ~= nil and "developer/config/player_settings.lua" or "developer/config/player_actions.lua"}
+    local game_player = (cfg.game_config or {}).player or {}
+    local kind = tostring((cfg.player or {}).player_type or game_player.player_type or ""):lower()
+    if kind ~= "spine" then
+        issue("warning", "rope_aim_ik_not_spine", where, "grapple.rope_aim_ik",
+            "The grapple's aimed arm (rope_aim_ik) only works for a Spine hero. Your hero is a sprite hero, so its arms keep their clips' poses.",
+            "Set rope_aim_ik to {}, or choose your Spine hero in Project ▸ Game Settings… ▸ Player art.")
+        return
+    end
+    local rig = cfg.spine_hero_rig
+    if type(rig) ~= "table" or type(rig.ik) ~= "table" then return end
+    for _, name in ipairs(names) do
+        if not rig.ik[name] then
+            issue("warning", "rope_aim_ik_missing", where, "grapple.rope_aim_ik",
+                "The grapple's aimed arm names '" .. tostring(name) .. "', which is not an IK constraint of your Spine hero ("
+                    .. tostring(rig.file) .. "), so that arm keeps its clip's pose.",
+                "Set rope_aim_ik to the IK constraints of the arm that holds the rope, exactly as your Spine project names them, then run Prepare & Check.")
+        end
+    end
+end
+
+local function check_color_supply(index, cfg, issue)
+    local colors = cfg.world_colors or (cfg.grant_env or {}).world_colors or {}
+    local channels = type(colors.channels) == "table" and colors.channels or {}
+    local enabled = colors.enabled == true
+    local OrbBake = enabled and require "hooks.core.bakes.color_orb_bake"
+    local supply = {}
+    for _, object in ipairs(index.objects or {}) do
+        if object.type == "color_orb" and object.visible ~= false and object.top_level ~= false then
+            local props = object.properties or {}
+            local id = props.channel or "red"
+            local channel = channels[id]
+            local maximum = type(channel) == "table" and type(channel.levels) == "table" and #channel.levels
+            local levels = props.levels == nil and 1 or tonumber(props.levels)
+            if not levels or levels < 1 or levels % 1 ~= 0 or (maximum and levels > maximum) then
+                local range = maximum and ("a whole number from 1 to " .. maximum) or "a positive whole number"
+                issue("error", "color_orb_levels_invalid", object, "levels",
+                    "This colour orb's Levels must be " .. range .. ".",
+                    "Correct Levels on the Color Orb in Tiled, export the room, then run Prepare & Check.")
+            elseif enabled and maximum and (not cfg.published_rooms or cfg.published_rooms[object.room]) then
+                -- Reveal when is an authored route to the orb. Assume it can be met.
+                local key = OrbBake.key(object.room, object.object_id, props.orb_id)
+                local placed = supply[id] or {}
+                placed[key] = math.max(placed[key] or 0, levels)
+                supply[id] = placed
+            end
+            if not enabled then
+                issue("warning", "color_orb_while_off", object, "channel",
+                    "This colour orb stays in place and cannot be collected while Colour restoration is off.",
+                    "Enable Colour restoration in Game Settings > Progression > Colour restoration, then Save and Prepare & Check.")
+            end
+        end
+    end
+    if not enabled then return end
+    -- The flag ledger already parses the reachable authored grants. This is a
+    -- supply check, so it does not solve routes, prerequisites or conditions.
+    local where = {file="developer/config/world_colors.lua"}
+    local ids = {}
+    for id in pairs(channels) do
+        if type(id) == "string" then ids[#ids + 1] = id end
+    end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local channel = channels[id]
+        if type(channel) == "table" and type(channel.levels) == "table" then
+            local maximum = #channel.levels
+            local total = (cfg.color_grant_levels or {})[id] or 0
+            for _, levels in pairs(supply[id] or {}) do total = total + levels end
+            local property = "channels." .. id .. ".levels"
+            if total < maximum then
+                issue("warning", "color_channel_unreachable", where, property,
+                    string.format("Orbs and rewards supply %d of %d levels for colour channel '%s'.", total, maximum, id),
+                    "Add levels through Color Orbs or reachable colour rewards, or shorten this channel in world_colors.lua.")
+            elseif total > maximum then
+                -- Keep %d in the portable signed integer range for large shop stocks.
+                local limit = 2147483647
+                local supplied = total <= limit and string.format("%d", total)
+                    or ("more than " .. string.format("%d", limit))
+                issue("warning", "color_channel_oversupplied", where, property,
+                    string.format("Orbs and rewards supply %s levels for colour channel '%s', which uses %d.", supplied, id, maximum),
+                    "Keep the extra sources if players can choose different routes, or reduce the supply.")
+            end
+        end
+    end
+end
+
 function M.validate(index, cfg)
     cfg = cfg or {}
     local ds = {}
@@ -2822,6 +3183,8 @@ function M.validate(index, cfg)
     end
     require("developer.tools.pickup_art_checks").validate(cfg.pickup_index or index, cfg, issue)
     check_player_size(cfg, issue)
+    check_rope_hand_bone(cfg, issue)
+    check_rope_aim_ik(cfg, issue)
     require("developer.tools.economy_checks").validate(index, cfg, ds, issue, M.check_grant_text)
     require("developer.tools.template_preset_checks").validate(index, cfg, issue)
     check_combat_trials(index, cfg, ds, issue)
@@ -2833,6 +3196,7 @@ function M.validate(index, cfg)
     check_map_icons(index, cfg, issue)
     check_presence(index, cfg, issue)
     check_npc_behavior(index, cfg, issue)
+    check_color_supply(index, cfg, issue)
     local creator = cfg.creator_settings or {}
     if cfg.accessibility then
         local Model = require "mvtk.core.creator_settings_model"
@@ -2999,6 +3363,7 @@ function M.validate(index, cfg)
     check_enemy_loot_tables(index or {},cfg,issue)
     check_enemy_respawn(index or {},cfg,issue)
     check_enemy_defense(index or {},cfg,issue)
+    check_enemy_speed_multipliers(index or {},cfg,issue)
     check_projectile_counterplay(index or {},cfg,issue)
     if cfg.catalogs then check_catalogs(index or {}, cfg, issue) end
     check_region_unused(index or {}, cfg, issue)

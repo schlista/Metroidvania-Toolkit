@@ -1,6 +1,7 @@
 -- Publish to boss math hit tests after movement and form changes.
 local Bounds = require "mvtk.player.collider_bounds"
 local PlayerScale = require "mvtk.player.player_scale"
+local CrouchCover = require "mvtk.player.crouch_cover"
 local M = {id = "hurtbox", order = 64}
 
 local function publish(self)
@@ -32,11 +33,15 @@ local function publish(self)
     if box then Detection.set_player_body(box.half_w, box.half_h, box.x, box.y) end
 end
 
-M.init = publish
+function M.init(self)
+    CrouchCover.init(self)
+    publish(self)
+end
 M.post_physics = publish
 M.actions = publish
 
 function M.reset(self, reason)
+    CrouchCover.clear(self)
     if reason == "final" then
         local Detection = require "mvtk.enemies.detection"
         Detection.set_player_body(nil)

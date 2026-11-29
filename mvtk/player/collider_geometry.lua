@@ -20,4 +20,16 @@ for kind, base in pairs(M.BASE) do
     end
 end
 
+-- Authored halves replace the standard dimensions independently. The unit
+-- factor applies to the standard resource dimensions in old-unit fixtures.
+function M.body_hurtbox(scale, player_units, hurtbox)
+    local base = M.BASE.bone_body
+    local factor = player_units == 1 and 1 / 1.75 or 1
+    hurtbox = hurtbox or {}
+    local width, height = hurtbox.half_width or 0, hurtbox.half_height or 0
+    return width > 0 and width * scale or base.half_width * scale * factor,
+        height > 0 and height * scale or base.half_height * scale * factor,
+        (hurtbox.offset_y or 0) * scale
+end
+
 return M

@@ -13,6 +13,11 @@ local MovementStrategies = require "mvtk.bosses.movement_strategies"
 local SafeSound = require "mvtk.audio.safe_sound"
 local Clock = require "mvtk.bosses.boss_clock"
 local Runtime = require "mvtk.bosses.attack_runtime"
+local Clips = require "mvtk.bosses.boss_clips"
+local Intro = require "mvtk.bosses.boss_intro"
+local Names = require "mvtk.animation.names"
+local Invulnerability = require "mvtk.combat.invulnerability"
+local Cues = require "mvtk.bosses.boss_cues"
 
 local function anim(boss, key)
     -- Core state-machine animations (idle/death) must play something even if
@@ -64,6 +69,7 @@ local Defaults = Util.require_config("developer.config.boss_defaults", Fallbacks
 
 --- Boss states
 M.STATES = {
+    INTRO = "intro",
     IDLE = "idle",
     MOVING = "moving",
     ATTACKING = "attacking",
@@ -115,6 +121,10 @@ end
 function M:advance_frame(previous, dt, motion_dt)
     local boss = self.boss
     local record = boss.boss_data
+    if self:is_state(M.STATES.INTRO) then
+        self:advance_intro(dt)
+        return
+    end
     local now = previous + dt
     self._state_at = self._state_at or previous - self.state_time
     if self:is_state(M.STATES.ATTACKING) and not self.state_data.attack_started and Telegraph.refresh then
@@ -144,6 +154,7 @@ function M:advance_frame(previous, dt, motion_dt)
     self:advance_state(now)
     Runtime.finish_update(boss, motion_dt)
     Runtime.advance(boss, now)
+    Cues.advance(boss, "fight", now)
     local lead = Clock.window_lead(dt)
     self:finish_attack(now, lead)
     if self:is_state(M.STATES.STUNNED) then self:finish_stun(now, lead) end
@@ -163,6 +174,7 @@ function M:advance_state(at, draw_time)
     end
     if state == M.STATES.ATTACKING and data.pattern and not data.attack_started then
         local due = self._state_at + (data.pattern.telegraph_time or Defaults.telegraph_time)
+        self:advance_attack_clip(reached_at - self._state_at)
         if reached_at >= due then
             Runtime.advance(boss, due)
             record._boss_clock_at, boss._attack_due = due, due
@@ -247,6 +259,48 @@ end
 -- @return Current state
 function M:get_state()
     return self.current_state
+end
+
+function M:enter_intro()
+    self.boss.boss_data.intro_active = true
+end
+
+function M:advance_intro(dt)
+    local boss, data = self.boss, self.state_data
+    if data.finished then return end
+    if data.elapsed == nil then
+        data.elapsed = 0
+        boss:face_player()
+        boss:play_animation(data.clip, "hold")
+        boss._intro_completion = Names.canon(boss.current_animation)
+        data.release = Invulnerability.start(boss.boss_data, math.huge, "intro", true)
+        Intro.mark_seen(data.seen_key)
+        Cues.event(boss, "intro")
+    else
+        data.elapsed = data.elapsed + dt
+        Cues.advance(boss, "intro", data.elapsed)
+    end
+    if Clock.reached(data.elapsed, data.duration or Defaults.intro_max_seconds) then data.finished = true end
+end
+
+function M:finish_intro()
+    if self:is_state(M.STATES.INTRO) and self.state_data.duration == nil then
+        self.state_data.finished = true
+    end
+end
+
+-- Release after all regular script updates, so the last intro cannot let
+-- a partner or spawner count combat time in the draw that finished it.
+function M:release_intro()
+    if not self.state_data.finished then return end
+    self:change_state(M.STATES.IDLE)
+    self.boss:play_animation(anim(self.boss, "idle"), true, true)
+end
+
+function M:exit_intro()
+    if self.state_data.release then self.state_data.release() end
+    Cues.cancel(self.boss, "intro")
+    self.boss.boss_data.intro_active = false
 end
 
 --[[============================================================================
@@ -397,7 +451,31 @@ function M:enter_attacking()
         end
         local tele_time = pattern.telegraph_time or Defaults.telegraph_time
         self.state_data.telegraph_handle = Telegraph.begin(self.boss, pattern, tele_time)
+        local name, windup = Clips.windup(self.boss, pattern)
+        local plan = Clips.plan(tele_time, windup)
+        Cues.attack(self.boss, pattern, name, plan, self._state_at or Clock.time(self.boss.boss_data))
+        if tele_time > 0 and self.boss.play_animation then
+            if name and windup > 0 then
+                self.state_data.clip_at = plan.hold
+                self.state_data.clip_name = name
+                self.state_data.clip_rate = plan.rate
+            end
+            if self.state_data.clip_at == 0 then
+                self:advance_attack_clip(0)
+            else
+                self.boss:play_animation(Clips.pose(self.boss, pattern), true)
+            end
+        end
     end
+end
+
+function M:advance_attack_clip(elapsed)
+    local data = self.state_data
+    if not data.clip_at or elapsed < data.clip_at then return end
+    data.clip_at = nil
+    self.boss:play_animation(data.clip_name, false, true, data.clip_rate)
+    data.clip_started = true
+    return true
 end
 
 function M:state_attacking(dt)
@@ -423,6 +501,7 @@ function M:state_attacking(dt)
     if not self.state_data.attack_started and Telegraph and Telegraph.refresh then
         Telegraph.refresh(self.boss, self.state_data.telegraph_handle)
     end
+    self:advance_attack_clip(self.state_data.attack_timer)
     if not self.state_data.attack_started and self.state_data.attack_timer >= telegraph_time then
         self:start_attack()
     end
@@ -433,6 +512,8 @@ end
 function M:start_attack()
     local data = self.state_data
     self._idle_phase = nil
+    data.pattern._clip_started = data.clip_started
+    data.pattern._cues_scheduled = true
     self.boss:execute_attack(data.attack, data.pattern)
     data.attack_started = true
 end
@@ -477,6 +558,8 @@ function M:exit_attacking()
     self.state_data.attack_started = nil
     self.state_data.attack_finished = nil
     self.state_data.pattern = nil
+    self.state_data.clip_at, self.state_data.clip_name = nil, nil
+    self.state_data.clip_rate, self.state_data.clip_started = nil, nil
 end
 
 --[[============================================================================
@@ -489,10 +572,11 @@ function M:enter_transitioning()
 
     self.state_data.transition_timer = 0
 
-    -- Play transition animation
+    -- Phase clips use the same animation slots as the phase controller.
     if transition and transition.animation then
-        self.boss:play_animation(transition.animation)
+        self.boss:play_animation(anim(self.boss, transition.animation), "hold")
     end
+    Cues.event(self.boss, "phase_change", transition and transition.cues)
 
     -- Play sound
     if self.boss.config and self.boss.config.audio and self.boss.config.audio.phase_change then
@@ -518,6 +602,10 @@ function M:state_transitioning(dt)
 end
 
 function M:exit_transitioning()
+    -- Let the next state replay a clip shared with the transition, such as idle.
+    if self.state_data.transition_clip and self.boss.current_animation == self.state_data.transition_clip then
+        self.boss.current_animation = nil
+    end
     self.state_data.transition = nil
     self.state_data.transition_timer = nil
 end
@@ -576,7 +664,8 @@ function M:enter_defeated()
     print(string.format("[BOSS_SM] %s entered DEFEATED", boss_label(self.boss)))
 
     -- Play death animation through the shared boss animation contract.
-    self.boss:play_animation(anim(self.boss, "death"))
+    self.boss:play_animation(anim(self.boss, "death"), "hold")
+    Cues.event(self.boss, "death")
 
     -- Play death sound
     if self.boss.config and self.boss.config.audio and self.boss.config.audio.death then

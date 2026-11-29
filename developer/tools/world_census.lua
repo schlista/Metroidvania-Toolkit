@@ -4,9 +4,10 @@ local BossIdentity = require "mvtk.bosses.boss_identity"
 local Species = require "mvtk.enemies.enemy_species"
 local RespawnPolicy = require "mvtk.enemies.enemy_respawn_policy"
 local Vendor = require "mvtk.economy.vendor"
+local PresenceCondition = require "mvtk.world.presence_condition"
 local M = {}
 M.KINDS = {
-    combat_trial="trial",
+    combat_trial="trial", color_orb="color_orb",
     collectible="item", ability="item", chest="chest", lore_item="lore", secret="secret", boss="boss",
     gate="barrier", locked_door="barrier", timed_door="barrier", breakable_wall="barrier",
     fast_travel="travel", save_point="travel", spawn_point="travel", player_start="travel",
@@ -47,7 +48,9 @@ local function nonblank(value, fallback)
     return value
 end
 
-local function make_entry(object, baked, opts)
+local PICKUPS = {item=true, lore=true, chest=true, color_orb=true}
+
+local function make_entry(object, baked, companion, opts)
     local t, source = object.type, object.properties or {}
     local kind = M.KINDS[t]
     -- Resolve the catalog as the runtime does: a baked vendor_shop, else the npc_types preset.
@@ -69,12 +72,25 @@ local function make_entry(object, baked, opts)
         appear_when=source.appear_when or "", remove_when=source.remove_when or "",
         map_icon=source.map_icon or "", hide_on_map=source.hide_on_map == true,
         objective=nonblank(source.progression_objective)}
+    -- Completion includes an authored pickup that is waiting to appear,
+    -- whether its baked companion holds it or deletes it until a rebuild.
+    local appear = companion and companion.properties.appear_when
+    if PICKUPS[kind] and not PresenceCondition.is_blank(appear) and PresenceCondition.parse(appear) then
+        e.pickup_appearance = true
+    end
     if kind == "item" then
         e.id = nonblank(props.collectible_id, instance)
         e.type = props.collectible_type or "health_container"
         for _,key in ipairs({"relic_id","relic_name","lore_id"}) do e[key]=props[key] end
         -- A type's defaults remain live; never freeze them into generated data.
         if source.respawns ~= nil then e.respawns = props.respawns end
+    elseif kind == "color_orb" then
+        e.orb_key = baked.properties.orb_key or ""
+        e.id = nonblank(e.orb_key, instance)
+        e.reveal_when = nonblank(props.reveal_when)
+        -- Defold can omit overrides that match the script defaults on save.
+        e.channel = baked.properties.channel or "red"
+        e.levels = baked.properties.levels or 1
     elseif kind == "trial" then
         e.id=nonblank(props.trial_id,instance);e.name=props.trial_name or "";e.clear_flag=props.clear_flag or ""
         e.trial_goal=props.trial_goal or "clear"
@@ -113,6 +129,9 @@ local function make_entry(object, baked, opts)
         end
         e.show_on_map=props.show_on_map ~= false;e.facing=props.facing or props.respawn_facing or 1
     elseif kind == "enemy" then
+        if t == "enemy" and companion and companion.properties.hold == true then
+            e.enemy_appearance = true
+        end
         e.species,e.spawn_species=Species.from_object(t,props,opts.configs or {})
         e.in_bestiary=baked.properties.in_bestiary ~= false
         e.defeat_key=nonblank(props.defeat_key,instance)
@@ -161,7 +180,8 @@ function M.build(index, collections, opts)
         for _,object in ipairs(index.by_room and index.by_room[room] or index.objects or {}) do
             local baked=instances[object.instance_id]
             if object.room==room and object.visible ~= false and baked and not seen[object.instance_id] then
-                local entry=make_entry(object,baked,opts)
+                local companion=instances[object.instance_id .. "__presence"]
+                local entry=make_entry(object,baked,companion,opts)
                 if entry then entries[#entries+1]=entry;seen[object.instance_id]=true end
             end
         end

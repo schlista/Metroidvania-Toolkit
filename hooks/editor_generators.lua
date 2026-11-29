@@ -186,7 +186,6 @@ local AuthoredProxy = (function()
     end
 
     local OPTIONAL_BOSS_SPAWN_TEXT_FIELDS = {
-        intro_animation = true,
         music_track = true,
         victory_music = true,
     }
@@ -207,6 +206,7 @@ local AuthoredProxy = (function()
             if optional_fields and optional_fields[field_id] then
                 value = optional_id(value)
             end
+            if field_id == "intro_animation" and value == "inherit" then value = "" end
             local default = BossFeedbackSettings.defaults[field_id] or ""
             if value ~= nil and value ~= default then
                 props[#props + 1] = text_prop(field_id, value)
@@ -244,10 +244,18 @@ local AuthoredProxy = (function()
         if normalized_name == "boss" or normalized_name == DEFAULT_BOSS_TEMPLATE_NAME:lower() then boss_name = "" end
         local visual_type = get_prop_value(obj, "boss_visual_type") or ""
         local visual_component = get_prop_value(obj, "visual_component") or ""
-        if visual_type == "" then
-            visual_type = infer_boss_visual_type(visual_component) or ""
+        if visual_type == "inherit" then visual_type = "" end
+        local effective_visual_type = visual_type
+        if effective_visual_type == "" then
+            local types = boss_preset ~= "" and load_project_lua_table("developer/config/boss_types.lua")
+            local preset = types and types[boss_preset] or {}
+            effective_visual_type = optional_id(preset.boss_visual_type)
+            if effective_visual_type == "" or effective_visual_type == "inherit" then
+                local component = visual_component ~= "" and visual_component or preset.visual_component
+                effective_visual_type = infer_boss_visual_type(component)
+            end
         end
-        if visual_type == "spine" then
+        if effective_visual_type == "spine" then
             require("hooks.spine_addon").require_on({root=ROOT,read=read_text},
                 "developer/assets/tiled/maps/" .. tostring(room_id) .. ".lua (boss object " .. tostring(obj.id) .. ")")
         end
@@ -542,7 +550,7 @@ local AuthoredProxy = (function()
     return M
 end)()
 
-local function gen_collection(rid)
+local function gen_collection(rid, object_art_updates)
     local generated_dir = require("mvtk.editor.shared_proto").generated_dir(_C)
     local collectible_template_text
     local KeyIds = require "mvtk.core.key_ids"
@@ -694,7 +702,8 @@ local function gen_collection(rid)
         rows[#rows + 1] = 'instances {'
         rows[#rows + 1] = '  id: "tiled_loader"'
         rows[#rows + 1] = '  prototype: "/developer/rooms/prefabs/tiled_loader_template.go"'
-        append_component_properties(rows, "tiled_room_loader", build_tiled_loader_props(rid))
+        local loader_props_row = #rows + 1
+        rows[loader_props_row] = ""
         rows[#rows + 1] = '}'
 
         if tiled_data.layers then
@@ -1016,6 +1025,9 @@ local function gen_collection(rid)
                             -- The npc_types.lua preset is read once for both calls.
                             local npc_preset = _C.NpcBehaviorBake.preset(_C, obj)
                             _C.NpcBehaviorBake.props(_C, obj, npc_props, npc_preset)
+                            if _C.PresenceBake.is_live_appear(_C, obj) then
+                                npc_props[#npc_props + 1] = _C.bool_prop("presence_managed", true)
+                            end
 
                             add_prefab_instance(
                                 rows,
@@ -1227,6 +1239,10 @@ local function gen_collection(rid)
                             end
                             if exported_skin ~= "" then
                                 enemy_props[#enemy_props + 1] = Prop.text("skin", exported_skin)
+                            end
+                            if _C.PresenceBake.is_live_appear(_C, obj) then
+                                enemy_props[#enemy_props + 1] = Prop.text("appear_when", enemy_prop("appear_when"))
+                                enemy_props[#enemy_props + 1] = Prop.text("remove_when", enemy_prop("remove_when") or "")
                             end
 
                             add_prefab_instance(
@@ -1601,6 +1617,10 @@ local function gen_collection(rid)
                             end
                         elseif obj_type == "socket" then
                             if _C.FeatureBakes.socket.bake(_C, room, obj, obj_type, obj_id, defold_y) then
+                                object_count = object_count + 1
+                            end
+                        elseif obj_type == "color_orb" then
+                            if _C.FeatureBakes.color_orb.bake(_C, room, obj, obj_type, obj_id, defold_y) then
                                 object_count = object_count + 1
                             end
                         elseif obj_type == "carryable" then
@@ -2342,7 +2362,7 @@ local function gen_collection(rid)
                                 info("Created " .. plate_go_path)
                             end
                             local plate_id = get_prop_value(obj, "plate_id") or obj.name or string.format("plate_%s_%d", rid, obj.id)
-                            add_prefab_instance(rows, obj_id, plate_proto, px, py, nil, nil, "script", {
+                            local props = {
                                 { id = "plate_id", value = plate_id, type = "PROPERTY_TYPE_TEXT" },
                                 { id = "persist_state", value = bool_to_proto(get_prop_value(obj, "persist_state"), false), type = "PROPERTY_TYPE_BOOLEAN" },
                                 { id = "persist_key", value = rid .. "_" .. obj.id, type = "PROPERTY_TYPE_TEXT" },
@@ -2364,7 +2384,11 @@ local function gen_collection(rid)
                                 { id = "anim_tile_y", value = math.floor(py / map_tile_h) + 1 + (tonumber(get_prop_value(obj, "anim_offset_y")) or 0), type = "PROPERTY_TYPE_NUMBER" },
                                 { id = "tile_on", value = number_to_proto(get_prop_value(obj, "tile_on"), 0), type = "PROPERTY_TYPE_NUMBER" },
                                 { id = "tile_off", value = number_to_proto(get_prop_value(obj, "tile_off"), 0), type = "PROPERTY_TYPE_NUMBER" },
-                            })
+                            }
+                            if _C.PresenceBake.is_live_appear(_C, obj) then
+                                props[#props + 1] = _C.bool_prop("presence_managed", true)
+                            end
+                            add_prefab_instance(rows, obj_id, plate_proto, px, py, nil, nil, "script", props)
                             object_count = object_count + 1
 
                         elseif obj_type == "timed_door" then
@@ -2384,11 +2408,13 @@ local function gen_collection(rid)
                                 info("Created " .. door_go_path)
                             end
                             local door_id = get_prop_value(obj, "door_id") or obj.name or string.format("door_%s_%d", rid, obj.id)
-                            add_prefab_instance(rows, obj_id, door_proto, px, py, nil, nil, "script", {
+                            local stays_open = bool_to_proto(get_prop_value(obj, "stays_open"), false)
+                            local starts_open = bool_to_proto(get_prop_value(obj, "starts_open"), false)
+                            local props = {
                                 { id = "door_id", value = door_id, type = "PROPERTY_TYPE_TEXT" },
-                                { id = "stays_open", value = bool_to_proto(get_prop_value(obj, "stays_open"), false), type = "PROPERTY_TYPE_BOOLEAN" },
+                                { id = "stays_open", value = stays_open, type = "PROPERTY_TYPE_BOOLEAN" },
                                 { id = "open_duration", value = number_to_proto(get_prop_value(obj, "open_duration"), 2.5), type = "PROPERTY_TYPE_NUMBER" },
-                                { id = "starts_open", value = bool_to_proto(get_prop_value(obj, "starts_open"), false), type = "PROPERTY_TYPE_BOOLEAN" },
+                                { id = "starts_open", value = starts_open, type = "PROPERTY_TYPE_BOOLEAN" },
                                 { id = "auto_close", value = bool_to_proto(get_prop_value(obj, "auto_close"), true), type = "PROPERTY_TYPE_BOOLEAN" },
                                 { id = "close_on_release", value = bool_to_proto(get_prop_value(obj, "close_on_release"), false), type = "PROPERTY_TYPE_BOOLEAN" },
                                 { id = "message_on", value = get_prop_value(obj, "message_on") or "activate", type = "PROPERTY_TYPE_TEXT" },
@@ -2397,7 +2423,13 @@ local function gen_collection(rid)
                                 { id = "sound_close", value = get_prop_value(obj, "sound_close") or "", type = "PROPERTY_TYPE_TEXT" },
                                 { id = "hide_when_open", value = bool_to_proto(get_prop_value(obj, "hide_when_open"), true), type = "PROPERTY_TYPE_BOOLEAN" },
                                 { id = "room_id", value = rid, type = "PROPERTY_TYPE_TEXT" },
-                            })
+                            }
+                            -- Only these options can start a timer or write saved state during init.
+                            if (stays_open == "true" or starts_open == "true")
+                                and _C.PresenceBake.is_live_appear(_C, obj) then
+                                props[#props + 1] = _C.bool_prop("presence_managed", true)
+                            end
+                            add_prefab_instance(rows, obj_id, door_proto, px, py, nil, nil, "script", props)
                             object_count = object_count + 1
 
                         elseif obj_type == "locked_door" then
@@ -2695,7 +2727,7 @@ local function gen_collection(rid)
                             local px = (tonumber(obj.x) or 0) + ((tonumber(obj.width) or 0) * 0.5)
                             local py = (tonumber(defold_y) or 0) - ((tonumber(obj.height) or 0) * 0.5)
                             local lever_id = get_prop_value(obj, "lever_id") or obj.name or string.format("lever_%s_%d", rid, obj.id)
-                            add_prefab_instance(rows, obj_id, _visual.resolve_visual_proto(rid, obj, obj_type, "/developer/game/prefabs/lever.go"), px, py, nil, nil, "script", {
+                            local props = {
                                 { id = "lever_id", value = lever_id, type = "PROPERTY_TYPE_TEXT" },
                                 { id = "persist_state", value = bool_to_proto(get_prop_value(obj, "persist_state"), false), type = "PROPERTY_TYPE_BOOLEAN" },
                                 { id = "persist_key", value = rid .. "_" .. obj.id, type = "PROPERTY_TYPE_TEXT" },
@@ -2718,7 +2750,11 @@ local function gen_collection(rid)
                                 { id = "off_animation", value = get_prop_value(obj, "off_animation") or "", type = "PROPERTY_TYPE_TEXT" },
                                 { id = "reset_delay", value = number_to_proto(get_prop_value(obj, "reset_delay"), 0), type = "PROPERTY_TYPE_NUMBER" },
                                 { id = "room_id", value = rid, type = "PROPERTY_TYPE_TEXT" },
-                            })
+                            }
+                            if _C.PresenceBake.is_live_appear(_C, obj) then
+                                props[#props + 1] = _C.bool_prop("presence_managed", true)
+                            end
+                            add_prefab_instance(rows, obj_id, _visual.resolve_visual_proto(rid, obj, obj_type, "/developer/game/prefabs/lever.go"), px, py, nil, nil, "script", props)
                             object_count = object_count + 1
 
                         elseif obj_type == "hint_stone" then
@@ -3273,6 +3309,9 @@ local function gen_collection(rid)
                 end
             end
         end
+        local loader_rows = {}
+        append_component_properties(loader_rows, "tiled_room_loader", build_tiled_loader_props(rid, room.has_color_orb))
+        rows[loader_props_row] = table.concat(loader_rows, '\n')
     elseif tiled_source_or_err then
         info(string.format("gen_collection: No Tiled export for room %s (%s)", rid, tostring(tiled_source_or_err)))
     end
@@ -3280,7 +3319,7 @@ local function gen_collection(rid)
     rows[#rows + 1] = ''
     local result = table.concat(rows, '\n')
     if tiled_data then
-        result = require("mvtk.editor.object_art").finish(_C, rid, tiled_data, tiled_source_or_err, result)
+        result = require("mvtk.editor.object_art").finish(_C, rid, tiled_data, tiled_source_or_err, result, object_art_updates)
     end
     return result
 end

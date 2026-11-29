@@ -219,6 +219,45 @@ local M = {
     -- Offset from player Z (0.90 here). Keep the total inside the camera's
     -- -1..1 depth range and below the foreground scenery at 0.96.
     rope_z = 0.02,
+    -- Where the rope leaves the player's hand, in base pixels from the player's
+    -- origin (his middle) at Player Size 1.00, following Player Size: x toward
+    -- the way he faces (it mirrors when he turns), y up. 0, 0 draws the rope
+    -- from the origin. Only the drawn rope moves: the swing still turns about
+    -- the origin, so the drawn rope is shorter or longer than the swinging one
+    -- by the hand's distance from the origin.
+    rope_hand_offset = { x = 0, y = 0 },
+    -- Spine hero only: the name of the bone of the hand that holds the rope.
+    -- The rope then starts at that bone wherever the clip moves the hand, and
+    -- rope_hand_offset is not used. "" uses rope_hand_offset. Pick the bone at
+    -- the wrist or palm of the hand your grapple clip raises. If the rig has
+    -- no bone of that name (or the player is a sprite hero), the rope starts at
+    -- rope_hand_offset and the game's log says so once. Needs Create Go Bones
+    -- on the player's Spine model (on in the toolkit's player models).
+    rope_hand_bone = "",
+    -- With rope_hand_bone: where in that hand the rope starts, in the rig's
+    -- pixels in the bone's own directions: x along the bone toward its tip,
+    -- y across it. It turns and mirrors with the hand. 0, 0 is the bone's
+    -- origin, the wrist for most hand bones; the middle of the glove picture
+    -- puts the rope in the fist.
+    rope_hand_bone_offset = { x = 0, y = 0 },
+    -- Spine hero only: the names of the IK constraints of the arm (or arms)
+    -- that hold the rope, as your Spine project names them, for example
+    -- { "hand_ik" }. While the hook flies and while it holds, each one is
+    -- aimed at the hook every frame, so the arm reaches along the rope
+    -- whatever the grapple clip keys, except while an attack runs: then the
+    -- attack's clip has the arm (a shot cast with the rope hand casts). After
+    -- the rope ends the clip has the arm again. Name the constraint that bends
+    -- the arm toward its target, and one that turns the hand if your rig has
+    -- one. {} leaves every arm to its clip. A name your rig does not have is
+    -- skipped; Prepare & Check warns about it and the game's log says so once.
+    rope_aim_ik = {},
+    -- Seconds over which an aimed arm turns from straight ahead (at the
+    -- player's origin height) up to the hook when it is thrown or catches, and
+    -- back again after a let-go, a lost rope or an impact, while the clips
+    -- blend, so the arm never flips across in one frame; safe 0..0.3. 0 aims
+    -- and gives back at once. Death, water, a climb or a room change always
+    -- give the arm back at once.
+    rope_aim_ease_s = 0.1,
   },
 
   -- Interact (contextual)
@@ -245,6 +284,17 @@ local M = {
     action_tag = "",
     -- Animation lock safety cap - anim.done releases early.
     anim_lock = 0.55,
+    -- Charge-ready cue: tells the player the charge is ready. It plays once per hold, on the
+    -- first frame at which letting go would start the charged attack: the hold has reached
+    -- `threshold`, the attack is off cooldown, he stands on the ground (or swims with a
+    -- charged swimming attack) and no other attack is running. Not again until he lets go.
+    -- Sound id from developer/config/sound_bank.lua; "" plays no sound.
+    ready_sfx = "",
+    -- Seconds the hero flashes ready_flash_color and fades back; 0 shows no flash.
+    ready_flash = 0,
+    -- Flash colour {red, green, blue, alpha} from 0 to 1. It multiplies the hero's own
+    -- colours, so white {1, 1, 1, 1} shows nothing; a warm gold reads on most art.
+    ready_flash_color = { 1, 0.85, 0.35, 1 },
   },
 }
 

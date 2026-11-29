@@ -8,7 +8,7 @@ local function ordered(t)
     table.sort(keys,function(a,b) return tostring(a)<tostring(b) end); return keys
 end
 function M.validate(cfg, events, grant_env, completion_config, ending_config)
-    local errors = {}
+    local errors, warnings = {}, {}
     local function bad(id, message) errors[#errors+1]="Achievement '"..tostring(id).."': "..message end
     if type(cfg)~="table" then return {"Achievements config must be a table"} end
     for _,key in ipairs({"enabled","notify","show_hidden_count"}) do
@@ -95,7 +95,12 @@ function M.validate(cfg, events, grant_env, completion_config, ending_config)
                 local env={}; for key,value in pairs(grant_env or {}) do env[key]=value end
                 env.once_key="achievement:"..tostring(id)
                 local _,ds=GrantSpec.validate(row.reward,env)
-                for _,d in ipairs(ds) do if d.severity=="error" then bad(id,"reward: "..d.message) end end
+                for _,d in ipairs(ds) do
+                    if d.severity=="error" then bad(id,"reward: "..d.message)
+                    elseif d.code=="grant_color_off" then
+                        warnings[#warnings+1]="Achievement '"..tostring(id).."' reward: "..d.message
+                    end
+                end
             end
         end
     end
@@ -111,6 +116,6 @@ function M.validate(cfg, events, grant_env, completion_config, ending_config)
         visiting[id]=nil; done[id]=true
     end
     for _,id in ipairs(ordered(defs)) do visit(id) end
-    return errors
+    return errors,warnings
 end
 return M

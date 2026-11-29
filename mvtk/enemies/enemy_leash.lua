@@ -2,6 +2,7 @@
 -- spawn/apply, never copied from RuntimeSettings during a frame.
 local M = {}
 local Terrain = require "mvtk.enemies.patrol_terrain"
+local EnemySpeed = require "mvtk.enemies.enemy_speed"
 
 function M.configure(self)
     if self._leash_anchor then return end
@@ -51,7 +52,7 @@ function M.update(self, dt)
         if not self._grounded_movement then self.vel.y = 0 end
         return
     end
-    local speed = (self.speed or 80) * (self._speed_mult or 1) * (self._elite_speed_mult or 1)
+    local speed = EnemySpeed.final(self, "speed", self.speed or 80)
     speed = math.min(speed, remaining/dt)
     self.facing = dir_x
     if self._grounded_movement then Terrain.request(self, "x", self.facing*speed)

@@ -70,6 +70,17 @@ local M = {
   -- Per-action tap/hold thresholds in seconds (0.05 to 5); player remaps do not store timing.
   hold_seconds = { QUICK_USE = 0.35 }, -- Hold to step quick items, or to heal under channel healing; repeat is in healing.quick.
 
+  -- Controller triggers (LT and RT, and whatever action a player remaps onto
+  -- one) work as buttons read from how far the trigger is pulled: 0 at rest,
+  -- 1 pulled all the way. A trigger counts as pressed when the pull reaches
+  -- trigger_press_point and as let go only when it falls below
+  -- trigger_release_point, so a held trigger that relaxes a little stays held.
+  -- Both are 0.05 to 1, and the release point is no higher than the press
+  -- point. The engine's own press point is 0.9, which a normal pull often
+  -- misses. Other buttons, keys and the sticks are not affected.
+  trigger_press_point = 0.35,
+  trigger_release_point = 0.25,
+
   -- Controller budget: sixteen of seventeen digital buttons are bound.
   -- D-pad Right / G: Quick Use. L3 / C: Loadout cycle.
   -- Blink: press Dash again during an air dash or a ground slide

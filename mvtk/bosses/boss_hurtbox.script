@@ -1,0 +1,24 @@
+local Hurtbox = require "mvtk.bosses.boss_hurtbox"
+
+local DAMAGE = hash("damage")
+local APPLY_DAMAGE = hash("mvtk_apply_damage")
+local CONTACT = hash("contact_point_response")
+local PLAYER = hash("player")
+
+function on_message(self, message_id, message, sender)
+    local owner = Hurtbox.owner(go.get_id())
+    if not owner then return end
+    if message_id == DAMAGE or message_id == APPLY_DAMAGE then
+        if message.source == nil and message.source_actor == nil then
+            message.source_actor = sender
+        end
+        msg.post(owner, message_id, message)
+    elseif message_id == CONTACT and message.other_group == PLAYER then
+        msg.post(owner, "mvtk_boss_body_contact", {other_id = message.other_id,
+            group = PLAYER, collision = sender})
+    end
+end
+
+function final(self)
+    Hurtbox.clear(go.get_id())
+end

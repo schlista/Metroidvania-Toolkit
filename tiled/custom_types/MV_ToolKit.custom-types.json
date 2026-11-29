@@ -262,7 +262,9 @@
               "ui_screenshot",
               "wall_hit",
               "wall_scrape",
-              "water"
+              "water",
+              "color_orb",
+              "color_restored"
           ],
           "valuesAsFlags": false
       },
@@ -781,6 +783,7 @@
           "storageType": "string",
           "type": "enum",
           "values": [
+              "inherit",
               "sprite",
               "spine"
           ],
@@ -1160,6 +1163,7 @@
           "storageType": "string",
           "type": "enum",
           "values": [
+              "inherit",
               "none",
               "aim",
               "beam_end",
@@ -1896,6 +1900,18 @@
               "top_right"
           ],
           "valuesAsFlags": true
+      },
+      {
+          "id": 100174,
+          "name": "color_channels",
+          "storageType": "string",
+          "type": "enum",
+          "values": [
+              "blue",
+              "green",
+              "red"
+          ],
+          "valuesAsFlags": false
       },
       {
           "color": "#ff7f7f7f",
@@ -3279,7 +3295,7 @@
                   "name": "boss_visual_type",
                   "propertyType": "boss_visual_types",
                   "type": "string",
-                  "value": "sprite"
+                  "value": "inherit"
               },
               {
                   "name": "visual_component",
@@ -3290,7 +3306,7 @@
                   "name": "intro_animation",
                   "propertyType": "optional_boss_animation_keys",
                   "type": "string",
-                  "value": "none"
+                  "value": "inherit"
               }
           ],
           "name": "boss_visuals",

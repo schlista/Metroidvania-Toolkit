@@ -118,7 +118,7 @@ end
 
 --- Activate an arena
 -- @param arena_id Arena to activate
-function M.activate_arena(arena_id)
+function M.activate_arena(arena_id, intro_active)
     local arena = arenas[arena_id]
     if not arena then
         log("ERROR: Arena not found:", arena_id)
@@ -132,6 +132,7 @@ function M.activate_arena(arena_id)
         active_arena.in_transition = false
     end
     active_arena = arena
+    arena.intro_active = intro_active
     arena.locked = true
     arena.current_phase = 0
     arena.clock = 0
@@ -202,7 +203,7 @@ end
 function M.transition_to_phase(phase_number, transition_time, escalate_only, elapsed)
     local arena = active_arena
     if not arena then return end
-    if Pause.get() then
+    if Pause.get() or (arena.intro_active and arena.intro_active(arena.id)) then
         arena.paused_phases = arena.paused_phases or {}
         table.insert(arena.paused_phases, {phase = phase_number, time = transition_time, escalate = escalate_only})
         return
@@ -659,7 +660,7 @@ function M.update(dt)
     M.update_hazard_pulses(dt)
     local arena = active_arena
     local elapsed = Clock.delta(dt, Pause)
-    if not arena or elapsed <= 0 then return end
+    if not arena or elapsed <= 0 or (arena.intro_active and arena.intro_active(arena.id)) then return end
     local requests = arena.paused_phases
     arena.paused_phases = nil
     for _, request in ipairs(requests or {}) do

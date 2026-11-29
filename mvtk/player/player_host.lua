@@ -2,6 +2,15 @@
 -- requiring this module never loads features or captures engine hashes.
 local M = {}
 
+function M.crouching(self, input)
+    return self.grounded and not self._in_water and not self._in_climb
+        and (input.move_y or 0) <= -0.6
+end
+
+function M.crouch_pose(self, state)
+    if self._crouch_cover_share then require("mvtk.player.crouch_cover").pose(self, state) end
+end
+
 local HOOKS = {
     "init", "reset", "restore", "pre_physics", "owns_motion", "post_physics",
     "anim_state", "actions", "on_message", "apply_abilities", "holds_presses",
@@ -18,6 +27,12 @@ local BODY = {
     "mvtk_apply_damage", "take_damage", "mvtk_take_damage", "enter_water",
     "exit_water", "enter_climb_zone", "exit_climb_zone", "apply_external_force",
     "apply_movement_modifier", "remove_movement_modifier", "platform_delta",
+    -- A straight-up Bounce Pad and a Save Point's refill post to the object that
+    -- touched them: with bone physics that is the body hurtbox, not the player.
+    "mvtk_bounce", "mvtk_restore_health",
+    -- A one-way platform's top sensor names what touched it. The foot probes do
+    -- not collide with sensors, so with bone physics that is the body hurtbox.
+    "one_way_contact",
 }
 local FEET = {
     "one_way_contact", "apply_force", "platform_delta", "on_conveyor", "off_conveyor",
@@ -124,11 +139,18 @@ function M.post_physics(self, dt, input, collision)
     for _, hook in ipairs(self._host.hooks.post_physics) do hook(self, dt, input, collision) end
 end
 
+-- A hook returns the state to play and, for a clip named in a setting, whether
+-- it loops: true for a held or repeating move (a crawl, a ride, a charge),
+-- false for a one-shot (an entry roll, a launch). The controller's name list
+-- (mvtk/animation/names.lua) decides only when the hook gives no answer, so a
+-- creator's own clip name follows its move, not its spelling. A third answer,
+-- the phase (0..1 of the clip) a new clip starts at, places a cycle against the
+-- world (a ladder climb's rungs).
 function M.anim_state(self, state)
     if not self._host then return nil end
     for _, hook in ipairs(self._host.hooks.anim_state) do
-        local replacement = hook(self, state)
-        if replacement then return replacement end
+        local replacement, loop, phase = hook(self, state)
+        if replacement then return replacement, loop, phase end
     end
 end
 

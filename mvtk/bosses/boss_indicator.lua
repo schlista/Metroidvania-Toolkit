@@ -97,4 +97,14 @@ function M.set_look(self, look, fade)
     M.tint(self, look, 0, fade or 1)
 end
 
+function M.init_look(self, look, fade)
+    local WorldColors = require "mvtk.game.world_colors"
+    local colors = WorldColors.settings()
+    if colors.enabled == true and colors.danger_shapes_keep_color == true then
+        go.set(SPRITE, "material", self.true_color_material)
+    end
+    -- Apply both shader constants after selecting the material.
+    M.set_look(self, look, fade)
+end
+
 return M

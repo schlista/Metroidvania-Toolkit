@@ -25,9 +25,10 @@ function M.holds_presses(self)
     return self._host.features.launch.loaded ~= nil
 end
 
+-- Held in a cannon until it fires: the pose loops whatever it is called.
 function M.anim_state(self)
     if self._host.features.launch.loaded then
-        return ((self._cfg or {}).launch or {}).cannon_animation or "crouch_idle"
+        return ((self._cfg or {}).launch or {}).cannon_animation or "crouch_idle", true
     end
 end
 

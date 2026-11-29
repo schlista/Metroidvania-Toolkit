@@ -5,12 +5,25 @@ local Flags = require "mvtk.core.flags"
 local Pause = require "mvtk.core.pause"
 local Presentation = require "mvtk.tiled.object_presentation"
 local Audio = require "mvtk.audio.audio"
+local PresenceHold = require "mvtk.world.presence_hold"
+local SwitchState = require "mvtk.world.switch_state"
+
+local PARTS = {
+    {url = "#sprite", probe = "tint"},
+    {url = "#attack_trigger", probe = "mass"},
+    {url = "#shot_trigger", probe = "mass"},
+}
+
+local function can_act(self)
+    return not self._presence_held and not PresenceHold.is_held(".")
+end
 
 go.property("switch_id", "")
 go.property("target_id", "")
 go.property("room_id", "")
 go.property("persist_key", "")
 go.property("starts_on", false)
+go.property("presence_managed", false)
 go.property("mode", "toggle")
 go.property("timer_seconds", 5)
 go.property("accepts", "any")
@@ -38,30 +51,82 @@ local function start_clock(self)
         self.remaining = math.max(0, tonumber(self.timer_seconds) or 0)
         Presentation.restore("timing")
     elseif self.mode == "momentary" then
+        if self.presence_managed and self._pulse_timer then timer.cancel(self._pulse_timer) end
         self.pulse_generation = (self.pulse_generation or 0) + 1
         local generation = self.pulse_generation
-        Pause.delay(Config.momentary_pulse, function()
-            if self.pulse_generation == generation then Core.set_state(self, false) end
-        end)
+        local function expire()
+            if self.pulse_generation ~= generation then return end
+            self._pulse_timer = nil
+            if not can_act(self) then return end
+            if Pause.get() then
+                self._pulse_timer = timer.delay(Pause.PAUSE_POLL, false, expire)
+            else
+                Core.set_state(self, false)
+            end
+        end
+        self._pulse_timer = timer.delay(Config.momentary_pulse, false, expire)
     end
 end
+
+local function stop_pulse(self)
+    self.pulse_generation = (self.pulse_generation or 0) + 1
+    if self._pulse_timer then
+        timer.cancel(self._pulse_timer)
+        self._pulse_timer = nil
+    end
+end
+
+local HOLD = {
+    hold = function(self)
+        stop_pulse(self)
+        self.remaining = nil
+        if self._solid_present == nil then
+            self._solid_present = require("mvtk.core.util").component_exists("#solid", "mass")
+        end
+        if self._solid_present then require("mvtk.core.util").post_component_enabled("#solid", false) end
+        self._awaiting_solid = nil
+    end,
+    release = function(self)
+        self._strike_initial = nil
+        if self.persist_state then
+            local saved = SwitchState.read_own(Flags, self.persist_key)
+            if saved ~= nil then self.state_on = saved end
+        end
+        Presentation.restore(self.state_on and "on" or "off")
+        if self.state_on then start_clock(self) end
+        if self._solid_present then
+            self._awaiting_solid = not require("mvtk.world.presence_solid").enable_if_clear("#solid")
+        end
+    end,
+}
 
 function init(self)
     self.lever_id = self.switch_id
     self.toggle = self.mode == "toggle" or self.mode == "once"
     Core.init(self, {kind="strike", interaction=false, restore_on_flag=false,
+        can_act=self.presence_managed and can_act or nil,
         state_fallbacks=require("developer.config.object_art").strike_switch_state_fallbacks})
     if self.cooldown < 0 then self.cooldown = Config.default_cooldown end
-    if self.state_on then start_clock(self) end
+    self._strike_initial = self.presence_managed or nil
+    PresenceHold.adopt(self, PARTS, HOLD)
+    if not self._strike_initial and can_act(self) and self.state_on then start_clock(self) end
 end
 
 function final(self)
-    self.pulse_generation = (self.pulse_generation or 0) + 1
+    if self.presence_managed or self._presence_held then stop_pulse(self)
+    else self.pulse_generation = (self.pulse_generation or 0) + 1 end
     Core.final(self)
 end
 
 function update(self, dt)
-    if Pause.get() then return end
+    if not can_act(self) or Pause.get() then return end
+    if self._awaiting_solid and not self._solid_hidden then
+        self._awaiting_solid = not require("mvtk.world.presence_solid").enable_if_clear("#solid")
+    end
+    if self._strike_initial then
+        self._strike_initial = nil
+        if self.state_on then start_clock(self) end
+    end
     Core.update(self, dt)
     if self.mode == "timed" and self.state_on then
         local previous = self.remaining or 0
@@ -85,11 +150,15 @@ local function accepted(self, message)
 end
 
 function on_message(self, message_id, message, sender)
+    if PresenceHold.on_message(self, message_id, message, PARTS, HOLD) then return end
+    if message_id == hash("disable") then self._solid_hidden = true end
+    if message_id == hash("enable") then self._solid_hidden = nil end
     if message_id == hash("mvtk_force_off") then
         Core.on_message(self, message_id, message, sender)
         if not self.state_on then
             self.remaining = nil
-            self.pulse_generation = (self.pulse_generation or 0) + 1
+            if self.presence_managed then stop_pulse(self)
+            else self.pulse_generation = (self.pulse_generation or 0) + 1 end
         end
         return
     end

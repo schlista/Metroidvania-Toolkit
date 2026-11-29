@@ -3,6 +3,7 @@ local Runtime = {}
 local Instance = {}
 Instance.__index = Instance
 local Clock = require "mvtk.bosses.boss_clock"
+local Cues = require "mvtk.bosses.boss_cues"
 local settle
 local EPSILON = 1e-12
 
@@ -372,6 +373,7 @@ function Runtime.update(boss, dt)
 end
 
 function Runtime.cancel(boss, reason)
+    Cues.cancel(boss, "attack")
     local attacks = boss._attacks or {}
     for _, instance in ipairs(attacks) do
         -- A finished parent may already have left the list while a child's

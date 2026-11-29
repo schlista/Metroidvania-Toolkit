@@ -11,6 +11,7 @@ local SETTINGS_FILE = "wizard_settings"
 local Util = require("mvtk.core.util")
 local GameConfig = require("developer.config.game_config")
 local PlayerScale = require("mvtk.player.player_scale")
+local EnemyScale = require("mvtk.enemies.enemy_scale")
 local CreatorModel = require "mvtk.core.creator_settings_model"
 
 local function load_project_document()
@@ -134,11 +135,17 @@ end
 
 -- Shared resolver for creator-owned presentation/configuration modules. Literal
 -- baseline requires remain at call sites so Defold includes their resources.
-function M.section(key,baseline)
+function M.section(key, baseline, tile_context)
     if key == "game_completion" then
         return require("mvtk.game.endings").effective(baseline, runtime_section(key))
     end
-    return runtime_or_module(key,baseline)
+    local merged = runtime_or_module(key,baseline)
+    if key == "enemy_defaults" then
+        local tile = tile_context or require "developer.config.tile_settings"
+        local factor = EnemyScale.factor(merged.world_scale, merged.world_scale_reference_tile, tile.height)
+        return EnemyScale.apply_defaults(merged, factor)
+    end
+    return merged
 end
 
 -- Binding slots replace whole input lists in the pure rules, never array-merge.
@@ -388,6 +395,7 @@ function M.authored_snapshot()
         quests = CreatorModel.copy(require "developer.config.quests"),
         goals = CreatorModel.copy(require "developer.config.goals"),
         countdowns = CreatorModel.copy(require "developer.config.countdowns"),
+        world_colors = CreatorModel.copy(require "developer.config.world_colors"),
         random_drops = CreatorModel.copy(require "developer.config.random_drops"),
         powerups = CreatorModel.copy(require "developer.config.powerups"),
         weapons = CreatorModel.copy(require "developer.config.weapons"),

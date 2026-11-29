@@ -14,6 +14,7 @@ local M = {}
 M.config_fields = {
     ["steam_settings"]={"rich_presence.title", "rich_presence.playing", "rich_presence.region"},
     ["powerups"]={"powerups.*.name"},
+    ["world_colors"]={"channels.*.name"},
     ["charms"]={"charms.*.name","charms.*.description"},
     ["weapons"]={"weapons.*.name","weapons.*.description","weapons.*.tiers.*.name"},
     ["completion_tracking"]={"categories.*.label"},
@@ -45,7 +46,7 @@ M.config_fields = {
     ["narrative/dialogues"]={"*.*.speaker", "*.*.text", "*.*.choices.*.text"},
     ["narrative/dialogues_authored"]={"*.*.speaker", "*.*.text", "*.*.choices.*.text"},
     ["difficulty_settings"]={"profiles.*.label", "profiles.*.description"},
-    ["reward_text"]={"xp_format", "count_format", "fast_travel_format", "separator"},
+    ["reward_text"]={"xp_format", "count_format", "fast_travel_format", "color_format", "separator"},
     ["menu_settings"]={"controller_disconnect_text", "books.*.title"},
     ["healing"]={"heal_name"},
     ["narrative/cutscene_settings"]={"skip_hint"},
@@ -67,12 +68,28 @@ local function matches(path, pattern)
 end
 
 -- Used by the census too. Paths are config-relative (e.g. items.lua).
+local editor_ui_text = {["creator.hud_colors"] = true, ["creator.hud_colors_help"] = true}
+
 function M.config_field(file, path)
     file = file:gsub("^developer/config/", ""):gsub("%.lua$", "")
     for _, pattern in ipairs(M.config_fields[file] or {}) do
         if matches(path, pattern) then return true end
     end
-    return file == "ui_text"
+    return file == "ui_text" and not editor_ui_text[path]
+end
+
+local color_ui_text = {
+    ["grants.color"] = true,
+    ["journal.colors"] = true, ["journal.color_level"] = true, ["records.category.colors"] = true,
+    ["notice.color_restored"] = true, ["notice.color_strengthened"] = true, ["notice.color_complete"] = true,
+}
+
+local function config_text_enabled(file, field, colors_enabled)
+    if file == "world_colors" or (file == "ui_text" and color_ui_text[field])
+        or (file == "reward_text" and field == "color_format") then
+        return colors_enabled == true
+    end
+    return true
 end
 
 local function keys(value)
@@ -182,31 +199,48 @@ function M.collect(opts)
         if not value then error(err) end
         return value
     end
-    local function config(file)
+    local function config(file, colors_enabled)
         local path = "developer/config/" .. file .. ".lua"
         -- Files absent from smaller projects are optional; malformed files are not.
         if read(root .. "/" .. path) == nil then return end
         local value, err = fresh.load_path(path)
         if not value then error(err) end
+        if file == "world_colors" then
+            if colors_enabled == nil then colors_enabled = value.enabled == true end
+            if not colors_enabled then return false end
+        end
         walk(value, "", function(field, text)
-            if M.config_field(file, field) then add(text, path .. ":" .. field, file == "ui_text" and field or nil) end
+            if M.config_field(file, field) and config_text_enabled(file, field, colors_enabled) then
+                add(text, path .. ":" .. field, file == "ui_text" and field or nil)
+            end
             -- Boss manager trims its resolved display name before the HUD sees it.
             -- Retain the registered exact config source as well as that lookup key.
             if file == "boss_types" and field:match("^[^.]+%.name$") and type(text) == "string" then
                 add(Util.trim(text), path .. ":" .. field)
             end
         end)
+        return true
     end
     local function run()
-        for _, file in ipairs(keys(M.config_fields)) do config(file) end
-        config("ui_text")
         -- Game Settings stores authored wording here rather than rewriting baselines.
         local creator = load("developer/config/creator_settings.lua", true)
+        local color_overrides = creator.published and (creator.overrides or {}).world_colors
+        local colors_enabled
+        if type(color_overrides) == "table" and type(color_overrides.enabled) == "boolean" then
+            colors_enabled = color_overrides.enabled
+        end
+        colors_enabled = config("world_colors", colors_enabled)
+        for _, file in ipairs(keys(M.config_fields)) do
+            if file ~= "world_colors" then config(file, colors_enabled) end
+        end
+        config("ui_text", colors_enabled)
         if creator.published then
             for section, value in pairs(creator.overrides or {}) do
                 local file = section == "player" and "player_settings" or section
                 walk(value, "", function(field, text)
-                    if M.config_field(file, field) then add(text, "developer/config/creator_settings.lua:overrides." .. section .. "." .. field) end
+                    if M.config_field(file, field) and config_text_enabled(file, field, colors_enabled) then
+                        add(text, "developer/config/creator_settings.lua:overrides." .. section .. "." .. field)
+                    end
                 end)
             end
         end

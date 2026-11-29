@@ -88,6 +88,144 @@ local UI_BLOCK = false
 local block_generation = 0
 local CFG = nil
 
+-- A controller trigger is a button read from its value (plan row GC-21). Defold 1.14.1 sends
+-- a trigger as an analog action from 0 to 1, every frame while it is pulled and once more at
+-- 0, with `pressed` only when it reaches 0.9 and `released` as soon as it falls below 0.9
+-- (engine/input/src/input.cpp). A normal pull that stops short of 0.9 never pressed, and a
+-- held trigger relaxed to 0.85 let go. Here a trigger presses when its value rises to the
+-- press point and lets go only below the lower release point (default_bindings.lua), and
+-- note_device writes that answer into action.pressed and action.released before anything
+-- reads them: the gameplay controller, player.script, menus and the Controls capture all
+-- pass through it. The engine's own flags no longer decide for a trigger.
+local TRIGGERS = { [hash("gamepad_ltrigger")] = true, [hash("gamepad_rtrigger")] = true }
+local TRIGGER_PRESS, TRIGGER_RELEASE = 0.35, 0.25
+if Bindings.trigger_points then TRIGGER_PRESS, TRIGGER_RELEASE = Bindings.trigger_points() end
+-- One record per physical trigger ("<gamepad>:<action>"). It follows the trigger whoever
+-- receives it (a menu that consumes input reports it through note_device too), so a trigger
+-- held while a menu opens is still held, not pressed again, when gameplay sees it next.
+local trigger_records = {}
+-- Every script with input focus gets the same action in one frame, each in its own table,
+-- and must get the same answer. All input of a frame is dispatched before any script updates,
+-- so the frame ends at an update: next_frame. In a running game the boot host's update is the
+-- only caller that counts ("boot", or no source: a test's explicit tick); the player's
+-- begin_frame ("player") counts only where no boot host has ever ticked (a test, a probe
+-- without it). Plan rows GC-21 and GC-22, third round.
+local input_frame = 0
+local boot_ticks = false
+-- The frame of each controller's latest reported sample of any kind.
+local pad_seen = {}
+local frame_census
+local seen_pad
+
+function M.next_frame(source)
+  if source == "player" then
+    if boot_ticks then return end
+  else
+    boot_ticks = true
+  end
+  local ended = input_frame
+  input_frame = input_frame + 1
+  if frame_census then frame_census(ended) end
+end
+
+local function trigger_button(action_id, action)
+  local index = tonumber(action.gamepad)
+  if index == nil or not TRIGGERS[action_id] then return end
+  seen_pad(index)
+  local key = tostring(index) .. ":" .. tostring(action_id)
+  local record = trigger_records[key]
+  local value = tonumber(action.value)
+  if value == nil then
+    value = (action.pressed and 1) or (action.released and 0) or (record and record.value) or 0
+  end
+  value = math.abs(value)
+  -- Another reader of this frame's action already decided (one frame carries one value).
+  if not (record and record.frame == input_frame and record.value == value) then
+    -- A trigger recorded down stays down until a report shows it below the release point, its
+    -- controller departs or the census rests it: a stretch in which nobody reported it never
+    -- makes a new pull (third round; every sample reaches the boot host's report).
+    local was = record ~= nil and record.down == true
+    local down = value >= TRIGGER_PRESS or (was and value >= TRIGGER_RELEASE)
+    record = record or {}
+    record.down, record.frame, record.value = down, input_frame, value
+    record.index, record.id = index, action_id
+    record.pressed, record.released = down and not was, was and not down
+    trigger_records[key] = record
+  end
+  action.pressed, action.released = record.pressed, record.released
+end
+
+-- Row GC-22: since when each stick direction has been off centre, whoever received it. A menu
+-- that opens asks this (stick_held_before) to tell a stick held from before it opened from a
+-- fresh push. Defold sends `pressed` only at 0.9, so a quick push that stops at 0.7 looked, by
+-- its first sample alone, like a stick held from before, and the menu ignored it.
+local STICK_DIRECTIONS = {}
+for _, stick in ipairs({ "lstick", "rstick" }) do
+  for _, direction in ipairs({ "left", "right", "up", "down" }) do
+    STICK_DIRECTIONS[hash("gamepad_" .. stick .. "_" .. direction)] = true
+  end
+end
+local stick_records = {}
+
+local function stick_run(action_id, action)
+  local index = tonumber(action.gamepad)
+  if index == nil or not STICK_DIRECTIONS[action_id] then return nil end
+  seen_pad(index)
+  local key = tostring(index) .. ":" .. tostring(action_id)
+  local value = tonumber(action.value)
+  if value == nil then value = (action.pressed and 1) or 0 end
+  value = math.abs(value)
+  local record = stick_records[key]
+  if record and record.frame == input_frame and record.value == value then return record end
+  record = record or {}
+  -- The value of the direction's latest sample in an earlier frame, for a menu's let-go test.
+  if record.frame ~= input_frame then record.prev_value = record.value or 0 end
+  if value > 0 then
+    -- Off centre and not put to rest since: the same push (a stretch with no report does not
+    -- end it; the census rests a direction its controller stopped sending).
+    if record.since == nil then record.since = input_frame end
+  else
+    record.since = nil
+  end
+  record.frame, record.value = input_frame, value
+  record.index, record.id = index, action_id
+  stick_records[key] = record
+  return record
+end
+
+-- True when this stick direction was already off centre before this frame's input (held from
+-- before a menu opened), false for a push that began this frame, nil when unknown (not a
+-- controller stick, or a controller other than the active one). With `release`, the menu's
+-- release threshold: a push that had fallen to it in the frame before was let go, for that
+-- menu, even if it never reached zero (third round).
+function M.stick_held_before(action_id, action, release)
+  if not action or not STICK_DIRECTIONS[action_id] or not M.accepts_gamepad(action) then return nil end
+  local record = stick_run(action_id, action)
+  if not record then return nil end
+  if record.since == nil or record.since >= input_frame then return false end
+  if release ~= nil and (record.prev_value or 0) <= release then return false end
+  return true
+end
+
+-- Whether a trigger is held as a button now (after note_device); nil for anything else. For a
+-- reader that holds on a trigger over time, such as hold-to-skip a cutscene.
+function M.trigger_held(action_id, action)
+  local index = tonumber(action and action.gamepad)
+  if index == nil or not TRIGGERS[action_id] then return nil end
+  local record = trigger_records[tostring(index) .. ":" .. tostring(action_id)]
+  return record ~= nil and record.down == true
+end
+
+local function forget_triggers(index)
+  local prefix = tostring(index) .. ":"
+  for key in pairs(trigger_records) do
+    if key:sub(1, #prefix) == prefix then trigger_records[key] = nil end
+  end
+  for key in pairs(stick_records) do
+    if key:sub(1, #prefix) == prefix then stick_records[key] = nil end
+  end
+end
+
 local function reset_frame_flags(state)
   for field, source in pairs(edge_sources) do
     source.keyboard = false
@@ -135,9 +273,15 @@ local function refresh_axes()
   state.left_mag = math.min(1, math.sqrt(state.move_x * state.move_x + state.move_y * state.move_y))
 end
 
+-- An analog direction's value decides (plan row GC-21). Defold sends `released` when a stick
+-- direction falls below 0.9 while the stick is still pushed, with its value; the return to rest
+-- has its own dispatch at value 0. Zeroing every `released` action gave one centred frame in
+-- the middle of any push eased from full tilt. Without a value the flags decide, as before: a
+-- press is 1, a release 0.
 local function action_magnitude(action)
-  if action.released then return 0 end
-  local value = math.abs(tonumber(action.value) or 0)
+  local value = tonumber(action.value)
+  if value == nil then return (action.pressed and not action.released) and 1 or 0 end
+  value = math.abs(value)
   if value == 0 and action.pressed then value = 1 end
   return math.min(1, value)
 end
@@ -272,8 +416,15 @@ local function clear_gamepad_state()
   refresh_axes()
 end
 
+-- A controller that disconnected: the engine can still deliver its last samples in the frame of
+-- its gamepad_disconnected (the departing packet is processed with the event, in no fixed order),
+-- and they would select it again and restore its stick and trigger. Its samples are ignored
+-- until it connects again (plan row GC-21, second round).
+local departed = {}
+
 local function handle_gamepad_lifecycle(action_id, action)
   if action_id == C.INPUT.GAMEPAD_CONNECTED then
+    departed[tonumber(action and action.gamepad) or -1] = nil
     local index = remember_controller(action)
     if index ~= nil then
       local record = controllers[index]
@@ -291,6 +442,8 @@ local function handle_gamepad_lifecycle(action_id, action)
     local index = tonumber(action and action.gamepad)
     if index ~= nil then
       controllers[index] = nil
+      departed[index] = true
+      forget_triggers(index)
       if active_gamepad == index then
         if last_device == "gamepad" and M.on_active_gamepad_lost then
           M.on_active_gamepad_lost(index)
@@ -309,6 +462,7 @@ end
 function M.accepts_gamepad(action)
   local index = tonumber(action and action.gamepad)
   if index == nil then return true end
+  if departed[index] then return false end
   remember_controller(action)
   return index == active_gamepad
 end
@@ -317,11 +471,33 @@ function M.get_active_gamepad()
   return active_gamepad
 end
 
+-- Whether a controller is still connected as far as the registry knows (not departed).
+function M.gamepad_present(index)
+  index = tonumber(index)
+  return index ~= nil and not departed[index] and controllers[index] ~= nil
+end
+
+-- A trigger's held state by controller and action, with no sample in hand (nil: no record).
+function M.trigger_down(index, action_id)
+  local record = trigger_records[tostring(index) .. ":" .. tostring(action_id)]
+  if record == nil then return nil end
+  return record.down == true
+end
+
 -- Menus that consume input report it here too. Device identity comes from
 -- action.gamepad, not a binding name; controller index zero is valid.
+-- A trigger's action.pressed and action.released are rewritten here first (see trigger_button),
+-- so a reader calls this before it reads them.
 function M.note_device(action_id, action)
-  if not action_id or not action or DEVICE_LIFECYCLE[action_id] then return end
+  if not action_id or not action then return end
+  -- A connection or removal goes through the registry from any reader (the boot host on the
+  -- title, while loading, in Extras or the Layout Editor; a modal that consumes it), not only
+  -- from a living player. Handling it twice in a frame changes nothing (third round).
+  if DEVICE_LIFECYCLE[action_id] then handle_gamepad_lifecycle(action_id, action) return end
   if not M.accepts_gamepad(action) then return end
+  if action.gamepad ~= nil then seen_pad(tonumber(action.gamepad)) end
+  trigger_button(action_id, action)
+  stick_run(action_id, action)
   if action.gamepad ~= nil then
     local stick = DEVICE_STICKS[action_id]
     if stick then
@@ -420,6 +596,7 @@ function M.set_config(config)
 end
 
 function M.begin_frame()
+  M.next_frame("player")
   reset_frame_flags(M.input_state)
 end
 
@@ -494,6 +671,71 @@ local function dispatch_row(row, action_id, action, owns_press)
   end
 end
 
+seen_pad = function(index)
+  if index ~= nil then pad_seen[index] = input_frame end
+end
+
+local LEFT_STICK_NAME = {
+  [hash("gamepad_lstick_left")] = "left", [hash("gamepad_lstick_right")] = "right",
+  [hash("gamepad_lstick_up")] = "up", [hash("gamepad_lstick_down")] = "down",
+}
+
+-- The engine dispatches every action of a controller that is off its rest value in every frame,
+-- all to the same input stack, and every reader reports what it gets (note_device). So a stick
+-- direction or a held trigger that was not reported in a frame in which its controller reported
+-- something else is at rest: its last zero was lost (a departing packet, a reader that did not
+-- report). It is put to rest here, and gameplay lets go of it, instead of staying pushed or held
+-- with no input at all. A controller that reported nothing in the frame proves nothing (a
+-- screen that reads no input, a load): the trigger's gap rule handles its next sample.
+-- Window focus is not a signal: Defold 1.14.1 keeps polling and dispatching controllers while
+-- the window is unfocused (hid_native.cpp, engine.cpp StepFrame has no focus gate), and an
+-- iconified game neither dispatches nor updates, then sends the dirty zero itself on return.
+-- Gameplay lets go of a trigger as after a real release that fires nothing: its held source
+-- and its pending hold (no tap, no hold) go; no `up` edge, so a charge is cancelled, not
+-- released. For a rested trigger and for a stale gameplay hold its returning sample finds.
+local function rest_trigger_gameplay(action_id, index)
+  local source = { gamepad = index }
+  for _, row in ipairs(ACTION_ROWS) do
+    if not row.unblocked and not row.axis and Bindings.is(row.action, action_id) then
+      if row.held then
+        local inputs = held_sources[row.held] and held_sources[row.held].gamepads[index]
+        if inputs and inputs[action_id] then set_held_state(row.held, action_id, source, false) end
+      end
+      local pending = pending_holds[row]
+      if pending then
+        pending[hold_key(action_id, source)] = nil
+        if next(pending) == nil then pending_holds[row] = nil end
+      end
+    end
+  end
+end
+
+frame_census = function(ended)
+  local touched = false
+  for _, record in pairs(trigger_records) do
+    if record.down and record.frame < ended and pad_seen[record.index] == ended then
+      record.down, record.value, record.pressed, record.released = false, 0, false, false
+      rest_trigger_gameplay(record.id, record.index)
+    end
+  end
+  for _, record in pairs(stick_records) do
+    if (record.value or 0) > 0 and record.frame < ended and pad_seen[record.index] == ended then
+      record.value, record.since = 0, nil
+      if record.index == active_gamepad then
+        local name = LEFT_STICK_NAME[record.id]
+        if name then sources.left_stick[name] = 0; touched = true end
+        for _, row in ipairs(ACTION_ROWS) do
+          if row.axis and Bindings.is(row.action, record.id) then
+            sources.camera[row.axis == "camera_up" and "up" or "down"] = 0
+            touched = true
+          end
+        end
+      end
+    end
+  end
+  if touched then refresh_axes() end
+end
+
 -- A player-owned press still passes device/UI checks. Keep its release so a
 -- button held before the player took ownership is cleared normally.
 function M.on_input(action_id, action, owned_action)
@@ -525,6 +767,12 @@ function M.on_input(action_id, action, owned_action)
     if #labels > 0 then
       input_log(string.format("[INPUT] pressed id=%s -> %s", tostring(action_id), table.concat(labels, ",")))
     end
+  end
+
+  -- A trigger that is not held as a button leaves no gameplay hold behind it (a hold or a
+  -- pending hold timer whose release went unseen ends here, firing nothing).
+  if TRIGGERS[action_id] and action.gamepad ~= nil and not action.released and not action.pressed then
+    if M.trigger_held(action_id, action) == false then rest_trigger_gameplay(action_id, tonumber(action.gamepad)) end
   end
 
   set_digital_direction(action_id, action)

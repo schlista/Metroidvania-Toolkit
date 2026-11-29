@@ -16,10 +16,11 @@
 local M = {}
 
 -- Latest template schema version shipped in this branch.
-M.CURRENT = "2.10.0"
+M.CURRENT = "2.11.0"
 
 -- Versions the runtime accepts during validation. Keep ordered newest-first.
 M.SUPPORTED = {
+    "2.11.0",
     "2.10.0",
     "2.9.0",
     "2.8.0",

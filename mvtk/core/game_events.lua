@@ -15,6 +15,7 @@ M.EVENTS = {
     countdown_finished = {fields={"countdown_id","tenths","new_best","first_clear"}, emitter="mvtk/game/countdown.lua", when="After the once-key reward, finish flag and best time inside the optional save batch; tenths is the time taken"},
     countdown_failed = {fields={"countdown_id","reason"}, emitter="mvtk/game/countdown.lua", when="When a run ends without finishing; reason is time, death, cancelled or left"},
     completion_changed = {fields={"percent","previous"}, emitter="mvtk/game/completion_tracker.lua", when="When the rounded weighted completion percentage changes during play"},
+    color_level_changed = {fields={"channel","level","previous","max","source"}, emitter="mvtk/game/world_colors.lua", when="Once when a colour level increases, after the flags are updated"},
     quest_started = {fields={"quest_id"}, emitter="mvtk/game/quests/quests.lua", when="After entering the first step and writing the started mirror"},
     quest_step = {fields={"quest_id", "step_id", "step"}, emitter="mvtk/game/quests/quests.lua", when="After finishing a step; step is the next one-based index"},
     quest_completed = {fields={"quest_id"}, emitter="mvtk/game/quests/quests.lua", when="After objectives finish, before explicit turn-in and rewards"},
@@ -95,16 +96,22 @@ function M.off(token)
         if item == token then table.remove(list, i); break end
     end
 end
-function M.emit(name, payload)
+-- An optional delivery callback follows the event through holds and discards.
+-- It runs in the same context as a listener, once the fact can be published.
+function M.emit(name, payload, on_delivery)
     if next(mutes) then return end
     if not declared(name) then return end
     payload = copy_payload(name, payload == nil and {} or payload)
-    if next(holds) then queue[#queue + 1] = {name, payload}; return end
+    if next(holds) then queue[#queue + 1] = {name, payload, on_delivery}; return end
     if depth >= 8 then warn_once("depth", "Nested event depth exceeds 8"); return end
     depth = depth + 1
     if trace then
         local ok, err = pcall(trace, name, payload)
         if not ok then warn_once("trace", "Trace failed: " .. tostring(err)) end
+    end
+    if on_delivery then
+        local ok, err = pcall(on_delivery, payload)
+        if not ok then warn_once("delivery:" .. name, "Delivery failed for " .. name .. ": " .. tostring(err)) end
     end
     -- Snapshot registration order: new subscriptions begin on the next emit;
     -- off() still takes effect immediately, including during this dispatch.
@@ -134,7 +141,7 @@ local function end_hold(mark, discard)
     if next(holds) then return end
     local pending = queue
     queue = {}
-    for _, event in ipairs(pending) do M.emit(event[1], event[2]) end
+    for _, event in ipairs(pending) do M.emit(event[1], event[2], event[3]) end
 end
 function M.release(mark) end_hold(mark, false) end
 function M.discard(mark) end_hold(mark, true) end

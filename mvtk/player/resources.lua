@@ -10,6 +10,23 @@ local AbilityManager
 local Gamefeel
 local stat_binding
 
+local PROGRESSION_MODULE = "mvtk.game.progression.progression_manager"
+local loaded_progression
+local function progression_manager()
+  local ok, store = pcall(require, PROGRESSION_MODULE)
+  if ok and type(store) == "table" and store.is_ability_unlocked then
+    loaded_progression = store
+  end
+  return loaded_progression
+end
+
+function M.progression_has_ability(id)
+  local Progression = loaded_progression or progression_manager()
+  if not Progression then return false end
+  local ok, unlocked = pcall(Progression.is_ability_unlocked, id)
+  return ok and unlocked
+end
+
 local function bonus_source() return require "mvtk.player.player_stats" end
 
 function M.configure(opts)

@@ -50,9 +50,12 @@ function M.handle_environment_message(self, message_id, message, sender, sync_pl
     return true
   end
 
+  -- A bone-physics hero's foot colliders relay belt messages: the belt is the original sender,
+  -- and both feet on one belt are one contact.
+  local belt = message and message.original_sender or sender
   if message_id == hash("external_force") then
     if message and message.conveyor then
-      SurfaceEffects.note_conveyor(self, sender, message.vx or 0, message.vy or 0, message.overlap)
+      SurfaceEffects.note_conveyor(self, belt, message.vx or 0, message.vy or 0, message.overlap)
       SurfaceEffects.sum_conveyor_forces(self)
     else
       self._ext_fx = (self._ext_fx or 0) + (message and (message.vx or 0) or 0)
@@ -73,13 +76,13 @@ function M.handle_environment_message(self, message_id, message, sender, sync_pl
     local dir = message and message.direction
     local speed = message and message.speed
     local vx, vy = SurfaceEffects.conveyor_vector(dir, speed)
-    SurfaceEffects.note_conveyor(self, sender, vx, vy, message and message.overlap)
+    SurfaceEffects.note_conveyor(self, belt, vx, vy, message and message.overlap)
     SurfaceEffects.sum_conveyor_forces(self)
     return true
   end
 
   if message_id == hash("off_conveyor") then
-    SurfaceEffects.end_conveyor(self, sender, message and message.grace)
+    SurfaceEffects.end_conveyor(self, belt, message and message.grace)
     SurfaceEffects.sum_conveyor_forces(self)
     return true
   end

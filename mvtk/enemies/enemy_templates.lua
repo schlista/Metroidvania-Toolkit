@@ -299,7 +299,9 @@ function M.apply_multipliers(template)
 
     if template.damage_multiplier then
         template.damage = math.floor(template.damage * template.damage_multiplier + 0.5)
-        template.contact_damage = template.damage
+        if tonumber(template.contact_damage) ~= 0 then
+            template.contact_damage = template.damage
+        end
     end
 
     if template.speed_multiplier then

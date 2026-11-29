@@ -7,7 +7,15 @@ local Checkpoint = require("mvtk.core.checkpoint")
 local SaveManager = require("mvtk.game.save_system.save_manager")
 local AbilityManagerOk, AbilityManager = pcall(require, "mvtk.abilities.ability_manager")
 local AbilityConfigOk, AbilityConfig = pcall(require, "developer.config.abilities")
-local InventoryOk, Inventory = pcall(require, "mvtk.core.inventory")
+local INVENTORY_MODULE = "mvtk.core.inventory"
+local loaded_inventory
+local function inventory()
+    if not loaded_inventory then
+        local ok, store = pcall(require, INVENTORY_MODULE)
+        if ok and type(store) == "table" and store.has then loaded_inventory = store end
+    end
+    return loaded_inventory
+end
 
 go.property("door_id", "")
 go.property("room_id", "")
@@ -140,7 +148,8 @@ local function check_key(self)
         need = self.require_item or EMPTY
     end
     if need == EMPTY then return true end
-    if not (InventoryOk and Inventory and Inventory.has) then
+    local Inventory = inventory()
+    if not Inventory then
         print("[door_blocker] Inventory unavailable; cannot check key")
         return false
     end

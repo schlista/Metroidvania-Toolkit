@@ -7,6 +7,8 @@ local Logger = require "mvtk.core.logger"
 local PU = require "mvtk.prefabs.prefab_utils"
 local Util = require "mvtk.core.util"
 
+local PARTS = {{url = "#sprite", probe = "tint"}, {url = "#bubble", probe = "text"}}
+
 local log = Logger.get_logger("NPC")
 local NPC_ATLAS = "/developer/assets/atlas/gameplay_visuals.atlas"
 
@@ -30,6 +32,7 @@ local StationOwner = require "mvtk.economy.station_owner"
 local GameEvents = require "mvtk.core.game_events"
 
 go.property("npc_id", "")
+go.property("presence_managed", false)
 go.property("npc_type", "")
 go.property("npc_name", "")
 go.property("npc_sprite", "")
@@ -145,7 +148,12 @@ local function choose_dialogue_id(npc_id, explicit_dialogue_id, dialogue_text)
     return nil
 end
 
+local function held(self)
+    return self.presence_managed and (self._presence_held or require("mvtk.world.presence_hold").is_held("."))
+end
+
 local function update_registered_npc(self)
+    if not self._npc_active or held(self) then return end
     if not (NPCManager and NPCManager.get_npc and self.npc_id_str and self.npc_id_str ~= "") then
         return
     end
@@ -164,7 +172,7 @@ local function update_registered_npc(self)
     npc_data.interaction_range = tonumber(self.interaction_range) or npc_data.interaction_range or 48
 
     if NPCManager.register_instance then
-        pcall(NPCManager.register_instance, self.npc_id_str, msg.url())
+        pcall(NPCManager.register_instance, self.npc_id_str, msg.url(), self.presence_managed)
     end
 end
 
@@ -190,7 +198,7 @@ local function open_vendor(self, interaction)
 end
 
 local function update_interaction_label(self)
-    if Interaction and Interaction.update then
+    if self._npc_active and Interaction and Interaction.update then
         Interaction.update(msg.url(), {
             label = interaction_label(self),
             range = tonumber(self.interaction_range) or 48,
@@ -234,7 +242,7 @@ local function apply_props(self, props, options)
     if options.sync_manager then
         update_registered_npc(self)
     end
-    if options.refresh_visuals then
+    if options.refresh_visuals and not held(self) then
         apply_sprite(self)
         apply_facing(self)
         update_interaction_label(self)
@@ -324,13 +332,14 @@ local function ensure_inline_dialogue_registered(self)
     local npc_id = self.npc_id_str
     if not npc_id or npc_id == "" then return end
 
-    local dialogue_id = npc_id .. "_dialogue"
+    local dialogue_id = (self.presence_managed and self.dialogue_id_str) or (npc_id .. "_dialogue")
     -- Only register if no static entry exists for this ID already.
     if static_dialogue_exists(dialogue_id) then return end
 
-    DialogueRegistry.register_text(dialogue_id, text, require("mvtk.ui.menu_text").default(self.npc_name_str, "gameplay.npc"), {
+    self._npc_inline_id = DialogueRegistry.register_text(dialogue_id, text, require("mvtk.ui.menu_text").default(self.npc_name_str, "gameplay.npc"), {
         room_id = self.room_id_str,
         inline = true,
+        live_owner = self.presence_managed and msg.url() or nil,
     })
     -- Set dialogue_id_str so the interact path uses it.
     self.dialogue_id_str = dialogue_id
@@ -382,18 +391,16 @@ apply_facing = function(self)
     end
 end
 
-function init(self)
-    refresh_cached_props(self)
-
-    overlay_authored_props(self)
-    refresh_cached_props(self)
-
+local function activate(self)
+    self._npc_initial = nil
+    self._npc_active = true
     -- If despawn_flag is set and the flag is true, delete this NPC immediately.
     if self.despawn_flag_str and self.despawn_flag_str ~= "" then
         if Flags and Flags.has(self.despawn_flag_str) then
             if NPCManager and NPCManager.despawn_npc then
                 pcall(NPCManager.despawn_npc, self.npc_id_str)
             end
+            self._npc_active = nil
             go.delete()
             return
         end
@@ -432,10 +439,6 @@ function init(self)
     apply_sprite(self)
     apply_facing(self)
 
-    if NPCManager and NPCManager.register_instance then
-        pcall(NPCManager.register_instance, self.npc_id_str, msg.url())
-    end
-
     if Interaction and Interaction.register then
         local label = interaction_label(self)
         Interaction.register(msg.url(), {
@@ -463,11 +466,58 @@ function init(self)
     end
 end
 
+function final(self)
+    if not self._npc_active then return end
+    self._npc_active = nil
+    if self.presence_managed and self._talk_open then
+        msg.post((C and C.URL and C.URL.DIALOGUE_MANAGER) or "main:/dialogue_manager#dialogue",
+            "mvtk_cancel_npc_dialogue", {npc_id = self.npc_id_str})
+    end
+    self._talk_open, self._vendor_pending = nil, nil
+    GameEvents.off(self._vendor_flag_listener)
+    self._vendor_flag_listener = nil
+    StationOwner.final(self)
+    if Interaction and Interaction.unregister then Interaction.unregister(msg.url()) end
+    if NPCManager and NPCManager.unregister_instance then
+        NPCManager.unregister_instance(self.npc_id_str, msg.url())
+    end
+    if self.presence_managed and self._npc_inline_id then
+        DialogueRegistry.unregister(self._npc_inline_id, msg.url())
+        self._npc_inline_id = nil
+    end
+    if self.presence_managed and self._living_face == -1 then self._facing_flipped = true end
+    -- Keep the authored pacing centre when living state is initialized again.
+    if self.presence_managed and self._living_wander then
+        local pos = go.get_position()
+        pos.x = pos.x - self._living_wander.x
+        go.set_position(pos)
+    end
+    self._living = nil
+end
+
+local HOLD = {hold = final, release = activate}
+
+function init(self)
+    refresh_cached_props(self)
+    overlay_authored_props(self)
+    refresh_cached_props(self)
+    self._npc_initial = self.presence_managed or nil
+    if self.presence_managed then
+        require("mvtk.world.presence_hold").adopt(self, PARTS, HOLD)
+    else
+        activate(self)
+    end
+end
+
 function update(self, dt)
+    if held(self) then return end
+    if self._npc_initial then activate(self) end
     if self._living then require("mvtk.npcs.npc_living").update(self, dt) end
 end
 
 function on_message(self, message_id, message, sender)
+    if self.presence_managed and require("mvtk.world.presence_hold").on_message(self, message_id, message, PARTS, HOLD) then return end
+    if not self._npc_active and message_id ~= hash("apply_tiled_props") then return end
     if StationOwner.on_message(self, message_id, message, sender) then return end
     if message_id == hash("mvtk_vendor_flag_changed") then
         update_interaction_label(self)
@@ -546,6 +596,7 @@ function on_message(self, message_id, message, sender)
                 dialogue_id = self.dialogue_id_str,
                 npc_id = self.npc_id_str,
                 npc_name = self.npc_name_str,
+                presence_managed = self.presence_managed or nil,
                 player_url = player_url,
                 interaction_result = message and message.interaction_result
                     and require("mvtk.game.interaction_result").defer(message) or nil,
@@ -569,6 +620,7 @@ function on_message(self, message_id, message, sender)
                 dialogue_id = self.dialogue_id_str,
                 npc_id = self.npc_id_str,
                 npc_name = self.npc_name_str,
+                presence_managed = self.presence_managed or nil,
                 player_url = player_url,
                 interaction_result = message and message.interaction_result
                     and require("mvtk.game.interaction_result").defer(message) or nil,
@@ -576,16 +628,6 @@ function on_message(self, message_id, message, sender)
             return posted and (message and message.interaction_result and "pending" or true) or false
         end
 
-    end
-end
-
-function final(self)
-    self._vendor_pending = nil
-    self._talk_open = nil
-    GameEvents.off(self._vendor_flag_listener)
-    StationOwner.final(self)
-    if Interaction and Interaction.unregister then
-        Interaction.unregister(msg.url())
     end
 end
 

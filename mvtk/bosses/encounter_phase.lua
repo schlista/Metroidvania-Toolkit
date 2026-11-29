@@ -20,6 +20,12 @@ function M.resolve(criteria)
         arena_id = arena and arena.id
     end
     local locked = arena and arena.locked == true or false
+    if not criteria.allow_during_intro
+        and (named(criteria.arena_id) or not (named(criteria.boss_id) or named(criteria.boss_type)))
+        and Bosses.arena_intro_active and Bosses.arena_intro_active(arena_id) then
+        local _, _, group_locked = Bosses.arena_live_phase(arena_id)
+        return 0, false, locked or group_locked, "intro", arena_id
+    end
     if arena_id and not named(criteria.boss_id) and not named(criteria.boss_type) and Bosses.arena_live_phase then
         local phase, live, group_locked = Bosses.arena_live_phase(arena_id)
         if live then return phase, true, locked or group_locked, "boss", arena_id end
@@ -30,6 +36,9 @@ function M.resolve(criteria)
     if boss and not boss.defeated then
         local configured_arena = boss.config and boss.config.arena
         locked = locked or (configured_arena ~= nil and configured_arena ~= false and configured_arena ~= "")
+        if not criteria.allow_during_intro and require("mvtk.bosses.boss_intro").blocks(boss) then
+            return 0, false, locked, "intro", arena_id
+        end
         return Bosses.get_boss_phase(boss_id), true, locked, "boss", arena_id
     end
     -- A piece that names its boss follows only that boss. After a defeat the

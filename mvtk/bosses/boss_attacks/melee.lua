@@ -12,6 +12,8 @@ local function schedule_followups(boss, pattern, instance)
     for _, strike in ipairs(pattern.followup_strikes or {}) do
         local child = C.merge_step_pattern(pattern, strike)
         child.followup_strikes = nil
+        child.clip_windup = strike.clip_windup
+        child.cues = strike.cues
         instance:after(strike.delay - strike.telegraph_time, function()
             C.execute_pattern(boss, child, {instance = instance:child(child), warn = true})
         end)
@@ -27,8 +29,8 @@ function M.execute(boss, pattern, instance)
     local offset, half_w, half_h = AttackScale.melee_box(pattern, C.Defaults)
     local center = vmath.vector3(pos.x + offset * facing, pos.y, pos.z)
     local damage = (pattern.damage or C.Defaults.default_melee_damage) * C.damage_mult(boss)
-    local knockback_x = pattern.knockback or C.Defaults.default_melee_knockback_x
-    local knockback_y = pattern.knockback_y or C.Defaults.default_melee_knockback_y
+    local knockback_x = pattern.knockback or AttackScale.attack_value(pattern, "default_melee_knockback_x", C.Defaults.default_melee_knockback_x)
+    local knockback_y = pattern.knockback_y or AttackScale.attack_value(pattern, "default_melee_knockback_y", C.Defaults.default_melee_knockback_y)
     local active_time = tonumber(pattern.active_time)
         or tonumber(C.Defaults.default_melee_active_time) or C.DEFAULT_MELEE_ACTIVE_TIME
 

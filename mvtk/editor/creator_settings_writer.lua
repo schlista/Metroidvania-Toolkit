@@ -148,6 +148,16 @@ function M.save(data, opts)
             local ending_errors=Validator.validate_config(ending,Schemas.game_completion)
             assert(#ending_errors==0,table.concat(ending_errors,"; "))
         end
+        if doc.overrides.world_colors then
+            local colors_text = read(base .. "/config/world_colors.lua")
+            if colors_text then
+                local colors = Model.merge(load_table(colors_text, "world_colors.lua"), doc.overrides.world_colors)
+                if colors.enabled then
+                    local message = Model.color_base_issue(colors.base_saturation, colors.channels)
+                    assert(not message, message)
+                end
+            end
+        end
         for _, file in ipairs(PlayerScaleWriter.stage({ base=base, read=read,
             player=effective, previous=old_player, force_geometry=opts.force_geometry })) do
             files[#files+1] = file

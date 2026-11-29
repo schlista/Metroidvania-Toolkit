@@ -168,11 +168,10 @@ local function spawn_melee_hitbox(self, attack, hitbox, duration, window)
         local s = math.max(0.1, debug_radius_raw / BASE_HITBOX_RADIUS)
         scale = vmath.vector3(s, s, 1)
     else
-        scale = vmath.vector3(
-            math.max(0.1, debug_w_raw / BASE_HITBOX_WIDTH),
-            math.max(0.1, debug_h_raw / BASE_HITBOX_HEIGHT),
-            1
-        )
+        -- The engine sizes a scaled collision shape by the smallest scale
+        -- component, so a box scaled 1.4 by 2.6 would be smaller than typed.
+        -- Spawn it at unit scale; melee_hitbox.script sizes its box shape.
+        scale = vmath.vector3(1, 1, 1)
     end
     local payload = make_payload(self, attack, hitbox, {
         amount = hitbox.damage,
@@ -461,6 +460,7 @@ local function start_attack(self, attack, ctx, elapsed)
         aim = ctx and ctx.aim, -- Animation hook reads this immediately below.
     }
     self._combat.queued_attack_id = nil
+    self._combat.queued_intent = nil
     self._attack = {
         elapsed = 0,
         ground = ctx and ctx.grounded or false,
@@ -507,18 +507,29 @@ function M.request(self, intent, ctx)
     end
 
     local current = current_attack(self)
+    local attack_id, started_ability
+    local swimming = ctx and ctx.swimming and CombatConfig.resolve_attack_set().swimming
+    if swimming then
+        attack_id, started_ability = CombatConfig.resolve_attack_for_input(intent, ctx)
+        if not attack_id then return false end
+        -- Paid abilities wait in the player's input buffer until they can start directly.
+        if current and (started_ability or intent == "ranged") then return false end
+    end
     if current and M.can_queue_combo(self, intent) then
-        local queued_id = current.attack.combo_links[intent]
+        local queued_id = swimming and attack_id or current.attack.combo_links[intent]
         local queued = resolve_attack(self, queued_id, ctx)
         if request_filter and (not queued or not request_filter(queued.action_tag)) then return false end
         combat.queued_attack_id = queued_id
+        combat.queued_intent = not swimming and intent or nil
         return true
     end
     if current then
         return false
     end
 
-    local attack_id, started_ability = CombatConfig.resolve_attack_for_input(intent, ctx or {})
+    if not swimming then
+        attack_id, started_ability = CombatConfig.resolve_attack_for_input(intent, ctx or {})
+    end
     if not attack_id then
         return false
     end
@@ -533,6 +544,20 @@ function M.request(self, intent, ctx)
         return false
     end
     start_attack(self, attack, ctx or {})
+    return true, started_ability
+end
+
+-- Whether request would start an attack now, without starting it or playing anything: no running
+-- attack, a resolved attack the request filter allows, off cooldown and paid for. The second result
+-- is the ability variant it would start (the charge-ready cue asks for "charge_attack").
+function M.can_start(self, intent, ctx)
+    local combat = self._combat
+    if not combat or current_attack(self) then return false end
+    if combat.counter_window_t > 0 then ctx = Util.merge(ctx or {}, { counter_window = true }) end
+    local attack_id, started_ability = CombatConfig.resolve_attack_for_input(intent, ctx or {})
+    local attack = attack_id and resolve_attack(self, attack_id, ctx)
+    if not attack or (request_filter and not request_filter(attack.action_tag)) then return false end
+    if not attack_ready(self, attack) then return false end
     return true, started_ability
 end
 
@@ -559,6 +584,14 @@ function M.update(self, dt, ctx)
     local current = combat.current
     if not current then
         return
+    end
+    if combat.queued_intent and ctx and ctx.swimming and CombatConfig.resolve_attack_set().swimming then
+        -- A land combo accepted a plain button press. Resolve that press again
+        -- on entry so a land follow-up can't start during (or after) this swim.
+        combat.queued_attack_id = CombatConfig.resolve_attack_for_input(combat.queued_intent, {
+            swimming = true, counter_window = combat.counter_window_t > 0,
+        })
+        combat.queued_intent = nil
     end
 
     local opening = current.grid_time
@@ -598,6 +631,7 @@ function M.update(self, dt, ctx)
         or math.max(0, current.grid_time - attack_deadline(current, current.total_duration))
     Timers.start_combat_window(combat.cooldowns, cooldown_key(current.attack), number_or(current.attack.cooldown, 0), elapsed)
     local queued_attack_id = combat.queued_attack_id
+    combat.queued_intent = nil
     combat.current = nil
     self._attack = nil
 
@@ -635,6 +669,7 @@ function M.cancel(self)
     clear_hitboxes(self)
     self._combat.current = nil
     self._combat.queued_attack_id = nil
+    self._combat.queued_intent = nil
     self._attack = nil
 end
 

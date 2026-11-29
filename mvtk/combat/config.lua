@@ -346,6 +346,29 @@ function M.resolve_attack_for_input(intent, ctx)
     local aerial_enabled = features.aerial_attacks ~= false
     local juggle_enabled = aerial_enabled and (features.aerial_juggle ~= false)
     local counter_enabled = features.parry_counter ~= false
+    local swimming = ctx and ctx.swimming and attack_set.swimming
+    if swimming then
+        if intent == "light" and ctx.charge_release then
+            if swimming.charged then return swimming.charged, "charge_attack" end
+            return nil
+        end
+        if ctx.counter_window and counter_enabled and (intent == "light" or intent == "heavy") then
+            return swimming.counter or swimming[intent]
+        end
+        if intent == "light" and ctx.want_down_strike then
+            if swimming.down_strike then return swimming.down_strike, "down_strike" end
+            return nil
+        end
+        if intent == "light" and ctx.want_charged then
+            if swimming.charged then return swimming.charged, "charge_attack" end
+            return nil
+        end
+        if ctx.want_up and features.up_attacks ~= false then
+            local up = swimming["up_" .. intent]
+            if intent == "light" or up then return up end
+        end
+        return swimming[intent]
+    end
     local mode = (grounded or not aerial_enabled) and "grounded" or "aerial"
     local bucket = attack_set[mode] or attack_set.default or {}
 

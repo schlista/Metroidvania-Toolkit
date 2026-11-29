@@ -109,6 +109,7 @@ M.KINDS = {
     collectible = { arg = "id", count = true, reversible = false },
     upgrade = { arg = "id", reversible = true },
     weapon_tier = { arg = "id", rest = true, reversible = true },
+    color = { arg = "id", rest = true, reversible = true },
 }
 for _, row in pairs(M.KINDS) do row.validate, row.describe = validate_id, describe_entry end
 M.KINDS.upgrade.validate = function(e, env)
@@ -135,6 +136,39 @@ M.KINDS.xp.validate = function(e, env)
     if not env.leveling_enabled then return "grant_leveling_off", "XP is skipped while leveling is off.", "warning" end
 end
 M.KINDS.xp.describe = function(e, env) return {text = env.text.xp_format, params = {amount = e.amount}} end
+
+local function color_args(id)
+    local channel, raw = id:match("^([^:]+):(.*)$")
+    if not channel then return id, 1 end
+    return channel, raw:match("^%d+$") and tonumber(raw) or nil
+end
+
+M.KINDS.color.validate = function(e, env)
+    local id, levels = color_args(e.id)
+    local config = env.world_colors or {}
+    local channel = (config.channels or {})[id]
+    if type(channel) ~= "table" or type(channel.levels) ~= "table" then
+        return "grant_unknown_id", "Unknown colour channel '" .. id .. "'."
+    end
+    if not positive(levels) or levels > #channel.levels then
+        return "grant_color_levels", "Colour levels must be a whole number from 1 to " .. #channel.levels .. "."
+    end
+    e.channel, e.levels = id, levels
+    if config.enabled ~= true then
+        return "grant_color_off", "Colour rewards are skipped while colour restoration is off.", "warning"
+    end
+end
+
+M.KINDS.color.describe = function(e, env)
+    local id, levels = color_args(e.id)
+    local channel = ((env.world_colors or {}).channels or {})[id]
+    local label = type(channel) == "table" and channel.name
+    local params = {name = type(label) == "string" and {text = label} or {key = "list.missing_name"}, levels = levels}
+    if env.text.color_format and env.text.color_format ~= "" then
+        return {text = env.text.color_format, params = params}
+    end
+    return {key = "grants.color", params = params, omit_if_missing = true}
+end
 
 function M.parse(value)
     local entries, ds, ordinal = {}, {}, 0
@@ -218,7 +252,7 @@ function M.authoring_env(tables)
         upgrades = (tables.upgrades or {}).upgrades or {},
         travel_points = tables.travel_points, skip_travel_validation = tables.skip_travel_validation,
         key_ids = {}, position = tables.position, leveling_enabled = (tables.leveling or {}).enabled == true,
-        once_key = tables.once_key, instance_id = tables.instance_id }
+        once_key = tables.once_key, instance_id = tables.instance_id, world_colors = tables.world_colors or {} }
     env.weapons = {}
     for _, weapon in ipairs((tables.weapons or {}).weapons or {}) do env.weapons[weapon.id] = weapon end
     env.charm_items = {}
@@ -240,7 +274,8 @@ function M.authoring_env(tables)
     else env.key_ids = keys or {} end
     local text = tables.reward_text or tables.text or {}
     env.text = { xp_format = text.xp_format or "{amount} XP", separator = text.separator or ", ", count_format = text.count_format or "{name} x{count}",
-        fast_travel_format = text.fast_travel_format or "{name} unlocked", notice_duration = text.notice_duration or 2,
+        fast_travel_format = text.fast_travel_format or "{name} unlocked", color_format = text.color_format,
+        notice_duration = text.notice_duration or 2,
         hidden_kinds = text.hidden_kinds or { flag = true } }
     local hud = tables.hud_layout or {}
     local creator = tables.creator_settings or {}

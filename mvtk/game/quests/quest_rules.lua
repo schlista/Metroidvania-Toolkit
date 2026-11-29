@@ -15,7 +15,7 @@ local function list(t)
     return true
 end
 function M.validate(cfg,grant_env)
-    local errors={}
+    local errors,warnings={},{}
     local function bad(id,message) errors[#errors+1]="Quest '"..tostring(id).."': "..message end
     if type(cfg)~="table" then return {"Quests config must be a table"} end
     if type(cfg.enabled)~="boolean" then bad("settings","enabled must be boolean") end
@@ -81,10 +81,15 @@ function M.validate(cfg,grant_env)
                 local env={};for k,v in pairs(grant_env or {}) do env[k]=v end
                 env.once_key="quest:"..tostring(id)
                 local _,ds=GrantSpec.validate(row.rewards,env)
-                for _,d in ipairs(ds) do if d.severity=="error" then bad(id,"rewards: "..d.message) end end
+                for _,d in ipairs(ds) do
+                    if d.severity=="error" then bad(id,"rewards: "..d.message)
+                    elseif d.code=="grant_color_off" then
+                        warnings[#warnings+1]="Quest '"..tostring(id).."' rewards: "..d.message
+                    end
+                end
             end
         end
     end
-    return errors
+    return errors,warnings
 end
 return M

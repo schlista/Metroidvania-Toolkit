@@ -4,6 +4,7 @@ animations { id: "prop_base"     images { image: "/developer/assets/atlas/props_
 animations { id: "projectile"    images { image: "/developer/assets/atlas/projectile_bullet.png" } playback: PLAYBACK_LOOP_FORWARD fps: 1 }
 animations { id: "needle_projectile" images { image: "/developer/assets/atlas/needle_projectile.png" } playback: PLAYBACK_NONE fps: 1 }
 animations { id: "collect"            images { image: "/developer/assets/atlas/effects/light_glow_soft.png" } playback: PLAYBACK_ONCE_FORWARD fps: 12 }
+animations { id: "color_orb_idle" images { image: "/developer/assets/atlas/interaction/color_orb.png" } playback: PLAYBACK_NONE fps: 1 }
 animations { id: "wall_base"          images { image: "/developer/assets/atlas/interaction/wall_intact.png" } playback: PLAYBACK_NONE fps: 1 }
 animations { id: "chest_base"         images { image: "/developer/assets/atlas/interaction/chest.png" } playback: PLAYBACK_NONE fps: 1 }
 animations { id: "chest_closed"       images { image: "/developer/assets/atlas/interaction/chest.png" } playback: PLAYBACK_NONE fps: 1 }

@@ -24,12 +24,14 @@ local Keys = require "mvtk.core.key_ids"
 local M = { APPLIERS = {} }
 
 function M.runtime_env()
+    local settings = require "developer.config.runtime_settings"
     local env = Spec.authoring_env({ items = require "developer.config.items",
         collectible_types = require "developer.config.collectible_types", key_ids = Keys,
         upgrades = require "developer.config.upgrades", weapons = require "developer.config.weapons",
         charms = require "developer.config.charms",
+        world_colors = settings.section("world_colors", require "developer.config.world_colors"),
         reward_text = require "developer.config.reward_text", format_currency = Wallet.format })
-    env.leveling_enabled = require("developer.config.runtime_settings").section("leveling", require "developer.config.leveling").enabled == true
+    env.leveling_enabled = settings.section("leveling", require "developer.config.leveling").enabled == true
     env.ability_info = Ability.get_ability_info
     env.is_known_point = Travel.is_known_point
     env.travel_points = Travel.points
@@ -40,6 +42,10 @@ function M.runtime_env()
 end
 local function exhausted(e, env)
     if e.kind == "weapon_tier" then return require("mvtk.combat.weapon_state").tier(e.weapon) >= e.tier end
+    if e.kind == "color" then
+        local colors = require "mvtk.game.world_colors"
+        return colors.level(e.channel) >= colors.max_level(e.channel)
+    end
     if e.kind == "ability" then return Ability.is_ability_unlocked(e.id) end
     if e.kind == "upgrade" then return Stats.has("upgrade:" .. e.id) end
     if e.kind == "flag" then return Flags.has(e.id) end
@@ -48,6 +54,9 @@ local function exhausted(e, env)
         return Spec.is_unique(e.id, env) and Inventory.has(e.id, 1)
     end
     return false
+end
+local function disabled(e, env)
+    return e.kind == "color" and (env.world_colors or {}).enabled ~= true
 end
 local function refusal(code, ds, message) return nil, { code = code, diags = ds or {}, message = message or code } end
 local function totals(entries)
@@ -131,7 +140,7 @@ function M.prepare(gives, opts)
     if opts.once_key and Flags.has("grant_once:" .. opts.once_key) then return refusal("already_granted", ds) end
     local can_pay, message = affordable(costs)
     if not can_pay then return refusal("insufficient", ds, message) end
-    local active, seen = {}, {}
+    local active, seen, disabled_count = {}, {}, 0
     for _, e in ipairs(filtered) do
         local key = e.kind .. ":" .. tostring(e.id)
         local unique = e.kind == "item" and Spec.is_unique(e.id, env)
@@ -144,14 +153,18 @@ function M.prepare(gives, opts)
             if not state.owns(e.weapon) or state.tier(e.weapon) ~= e.tier - 1 then return refusal("prerequisite", ds) end
         end
         local single = e.kind == "weapon_tier" or unique or e.kind == "ability" or e.kind == "flag" or e.kind == "fast_travel" or e.kind == "upgrade"
-        if not exhausted(e, env) and not (single and seen[key]) then
+        if disabled(e, env) then
+            disabled_count = disabled_count + 1
+        elseif not exhausted(e, env) and not (single and seen[key]) then
             if unique then e.count = 1 end
             active[#active + 1] = e; seen[key] = true
         end
     end
+    local inactive = disabled_count > 0 and disabled_count == #filtered
+    if inactive and #costs > 0 then return refusal("exhausted", ds) end
     if opts.refuse_if_exhausted and #active == 0 then return refusal("exhausted", ds) end
     return { entries = active, costs = costs, opts = options, env = env, diags = ds,
-        text = Spec.describe(active, env) }
+        text = Spec.describe(active, env), inactive = inactive }
 end
 local function set_flag(tx, key, value)
     local old = Flags.get(key)
@@ -167,6 +180,28 @@ M.APPLIERS.weapon_tier = function(e, tx)
     -- Register first: setters may mutate and then throw.
     tx.undo[#tx.undo + 1] = function() assert(state.set_tier(e.weapon, before), "Weapon tier undo failed") end
     assert(state.set_tier(e.weapon, e.tier), "Weapon tier give failed")
+end
+M.APPLIERS.color = function(e, tx)
+    local colors = require "mvtk.game.world_colors"
+    if not colors.enabled() then return end
+    -- A grant can spell the same channel in several terms. Apply their
+    -- combined raise once, while preserving the grant's authored entries.
+    if not tx.color_levels then
+        tx.color_levels = {}
+        for _, entry in ipairs(tx.plan.entries) do
+            if entry.kind == "color" then
+                tx.color_levels[entry.channel] = (tx.color_levels[entry.channel] or 0) + entry.levels
+            end
+        end
+    end
+    local gain = tx.color_levels[e.channel]
+    if not gain then return end
+    tx.color_levels[e.channel] = nil
+    local before = colors.level(e.channel)
+    if before >= colors.max_level(e.channel) then return end
+    local mirrors = colors.capture_mirrors(e.channel)
+    tx.undo[#tx.undo + 1] = function() colors.set_level(e.channel, before, mirrors) end
+    colors.raise(e.channel, gain, {source = tx.plan.opts.source})
 end
 M.APPLIERS.xp = function(e, tx)
     if require("developer.config.runtime_settings").section("leveling", require "developer.config.leveling").enabled then
@@ -222,6 +257,7 @@ end
 function M.commit(plan)
     assert(type(plan) == "table" and plan.opts and not plan.used, "Expected an unused grant plan")
     plan.used = true
+    if plan.inactive then return true end
     local mark = Events.hold()
     local tx = { plan = plan, undo = {}, unit = 0 }
     local ok, err = pcall(function()
@@ -258,17 +294,17 @@ function M.commit(plan)
     Events.release(mark)
     return true
 end
-local function should_notice(plan)
-    local visible = 0
+local function notice_text(plan)
+    local entries, has_notice = {}, false
     for _, e in ipairs(plan.entries) do
-        if not plan.env.text.hidden_kinds[e.kind] then
-            visible = visible + 1
+        if e.kind ~= "color" and not plan.env.text.hidden_kinds[e.kind] then
+            entries[#entries + 1] = e
             local def = e.kind == "collectible" and plan.env.collectible_types[e.id]
             if not def or not ((type(def.notification) == "string" and def.notification ~= "") or def.on_collect == "add_to_collection"
-                or def.on_collect == "unlock_lore_entry" or def.on_collect == "add_fragment") then return true end
+                or def.on_collect == "unlock_lore_entry" or def.on_collect == "add_fragment") then has_notice = true end
         end
     end
-    return visible == 0 and plan.text ~= ""
+    if has_notice then return Spec.describe(entries, plan.env) end
 end
 function M.grant(gives, opts)
     local success, plan, refused = pcall(M.prepare, gives, opts)
@@ -276,7 +312,9 @@ function M.grant(gives, opts)
     if not plan then return false, refused end
     local committed, saved, save_error = false, false, nil
     local function apply() M.commit(plan); committed = true end
-    if plan.opts.durable then
+    if plan.inactive then
+        apply()
+    elseif plan.opts.durable then
         local called, result, err = pcall(Checkpoint.batch, plan.opts.reason, apply)
         saved = called and result == true
         if called then save_error = err else save_error = result end
@@ -285,7 +323,8 @@ function M.grant(gives, opts)
         if not called then save_error = err end
     end
     if not committed then return false, { code = "failed", diags = plan.diags, message = tostring(save_error) } end
-    if plan.opts.notify and should_notice(plan) then Delivery.notice(plan.text, { duration = plan.env.text.notice_duration }) end
+    local notice = plan.opts.notify and notice_text(plan)
+    if notice then Delivery.notice(notice, { duration = plan.env.text.notice_duration }) end
     return true, { text = plan.text, entries = plan.entries, diags = plan.diags, saved = saved, save_error = save_error }
 end
 function M.exchange(costs, gives, opts)
@@ -297,13 +336,29 @@ function M.exchange(costs, gives, opts)
     options.costs, options.source = costs, options.source or "purchase"
     return M.grant(gives, options)
 end
-function M.describe(value) return Spec.describe(value, M.runtime_env()) end
-function M.is_exhausted(value)
-    local ok, _, entries = Spec.validate(value, M.runtime_env())
-    if not ok then return false end
-    for _, e in ipairs(entries) do if not exhausted(e, M.runtime_env()) then return false end end
-    return true
+function M.describe(value)
+    local env = M.runtime_env()
+    if (env.world_colors or {}).enabled ~= true then
+        local hidden = {}
+        for kind, value in pairs(env.text.hidden_kinds) do hidden[kind] = value end
+        hidden.color = true
+        env.text.hidden_kinds = hidden
+    end
+    return Spec.describe(value, env)
 end
+local function exhausted_state(value, skip_disabled)
+    local env = M.runtime_env()
+    local ok, _, entries = Spec.validate(value, env)
+    if not ok then return end
+    local inactive = false
+    for _, e in ipairs(entries) do
+        if skip_disabled and disabled(e, env) then inactive = true
+        elseif not exhausted(e, env) then return end
+    end
+    return inactive and "unavailable" or "exhausted"
+end
+function M.is_exhausted(value) return exhausted_state(value, false) == "exhausted" end
+function M.offer_state(value) return exhausted_state(value, true) end
 function M.can_afford(costs)
     local ok, _, entries = Spec.validate(costs, M.runtime_env())
     if not ok then return false end

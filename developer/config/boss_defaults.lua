@@ -5,9 +5,16 @@
 -- or an attack pattern (in mvtk/bosses/patterns/attack_patterns.lua) does not provide
 -- its own value. Tuning these affects *every* boss that relies on defaults.
 --
--- All distances are in pixels. All times are in seconds.
+-- Movement, reach, contact knockback and attack pixel fallbacks use pixels at 64 px tiles,
+-- multiplied by World scale. Attack fallbacks follow the pattern's scaling choice.
+-- Art dimensions, feet_offset and floor contact tolerance use world pixels, never multiplied.
+-- Times are in seconds. Indicator rim and texture settings use their own drawing units.
 
 return {
+    -- Seconds to wait for an entrance clip with no typed duration. A looping
+    -- clip or one that never reports completion releases the fight here.
+    intro_max_seconds = 4,
+
     -- Pressure gauge defaults. Presets override individual values with stagger
     -- tables; placed nonnegative stagger fields override the preset in turn.
     stagger = {
@@ -59,6 +66,9 @@ return {
     -- How long a telegraph/wind-up plays before the attack fires.
     -- Override per-attack via `telegraph_time` in the attack pattern.
     telegraph_time = 0.5,
+    -- Clip to loop while an attack warns, until its attack clip starts.
+    -- A boss type or attack pattern can choose its own warning pose.
+    warning_animation = "idle",
 
     -- How boss danger areas read on the floor and in the air.
     indicator = {
@@ -217,8 +227,18 @@ return {
     -- Per-boss override: boss_types[type].contact_damage in developer/config/boss_types.lua.
     contact_damage = 2,
 
-    -- Seconds between hits from the same boss while touching its body.
+    -- Minimum seconds between separate touches, or between hits in repeating mode.
     contact_damage_interval = 0.5,
+
+    -- Boss types can override any of these settings in their own contact table.
+    -- The boss's intro, defeat and attack-controlled movement always prevent body hits.
+    contact = {
+        during_warning = false, -- Allow body hits while an attack warns. A pattern can choose for its own warning.
+        during_transition = false, -- Allow body hits while the boss changes phase.
+        repeat_while_touching = false, -- Use contact_damage_interval for held touches instead of stay_rehit.
+        stay_rehit = 1.0, -- Fight seconds between body hits in a held touch. 0 allows one hit per touch.
+        touch_gap = 0.1, -- Seconds apart needed to start a new touch. The hit interval still applies.
+    },
 
     -- Horizontal knockback magnitude applied to the player on contact.
     -- Directed away from the boss, regardless of its current facing.
@@ -269,7 +289,7 @@ return {
         duration = 2, -- Seconds the placed hazards are dangerous after the blink.
     },
 
-    -- Lingering zones. Dimensions, radius and knockback are in world pixels.
+    -- Lingering zones. Dimensions, radius and knockback follow the pattern's scale.
     default_zone = {
         shape = "circle", -- circle or box
         radius = 96, -- Circle radius.

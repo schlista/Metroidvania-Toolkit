@@ -7,15 +7,18 @@
 return {
     ["developer/ui/game/startup_cover.gui"] = { runtime_max = 0, cap = 4, owner = "S9-0af (2 static)" },
     ["mvtk/ui/view_mask.gui"] = { runtime_max = 4, cap = 16, owner = "G7-03" },
-    ["developer/ui/game/feature_hud.gui"] = { runtime_max = 18, cap = 128, owner = "U-C3-03 / C5-HEAL / G3-F05 / G5-F9 / G5-F1 / G5-F7 / G5-F4 / CMB-12 / G8-05b / G8-13 / WM09 (28 static)" },
+    ["developer/ui/game/feature_hud.gui"] = { runtime_max = 66, cap = 128, owner = "U-C3-03 / C5-HEAL / G3-F05 / G5-F9 / G5-F1 / G5-F7 / G5-F4 / CMB-12 / G8-05b / G8-13 / WM09 / colour meters / oxygen meter (33 static)" },
     ["developer/ui/shared/mode_hud.gui"] = { runtime_max = 8, cap = 256, owner = "core HUD / G7-09" },
     ["developer/ui/menus/list_menu.gui"] = { runtime_max = 68, cap = 128, owner = "U-C3-02 / C7-U4 (29 static)" },
     ["developer/ui/menus/pause_menu.gui"] = { runtime_max = 0, cap = 256, owner = "U-C3-04" },
     -- Four existing runtime nodes; owners add three per Controls row lacking
     -- authored nodes. The census checks this against the shipped action rows.
-    -- Optional player rows count too: 4 + 10 * 3 + 3 focus-preference labels + Wide screens + Brightness + Language.
-    -- Accessibility pools eight cloned triples: 40 + 8 * 3 = 64 runtime nodes.
-    ["developer/ui/menus/settings_menu.gui"] = { runtime_max = 128, cap = 256, owner = "Settings row owners / G8-01 / C5-HEAL / G7-02 / G7-04b / G7-05e / G7-10b" },
+    -- Optional player rows count too: 4 + 10 * 3 + 3 focus-preference labels
+    -- + Wide screens + Frame rate limit + Brightness + Language.
+    -- Accessibility pools eight cloned triples: 41 + 8 * 3 = 65 live nodes.
+    -- The extra row adds two authored nodes and at most two runtime nodes
+    -- including its measurement probe (111 authored + 130 reserved <= 256).
+    ["developer/ui/menus/settings_menu.gui"] = { runtime_max = 130, cap = 256, owner = "Settings row owners / G8-01 / C5-HEAL / G7-02 / G7-04b / G7-05e / G7-10b" },
     ["developer/ui/menus/lore_popup.gui"] = { runtime_max = 0, cap = 64, owner = "reader" },
     ["developer/ui/menus/death_menu.gui"] = { runtime_max = 0, cap = 64, owner = "death menu" },
     ["developer/ui/menus/boot_start_screen.gui"] = { runtime_max = 0, cap = 64, owner = "boot menu / WM15 (10 static)" },
@@ -31,7 +34,7 @@ return {
     ["developer/ui/game/cutscene_test.gui"] = { runtime_max = 10, cap = 16, owner = "cutscene card / G7-13b" },
     ["developer/ui/game/completion.gui"] = { runtime_max = 15, cap = 64, owner = "completion screen" },
     ["developer/ui/screen_effect_overlay.gui"] = { runtime_max = 0, cap = 16, owner = "screen effects" },
-    ["developer/ui/underwater_overlay.gui"] = { runtime_max = 0, cap = 16, owner = "underwater overlay" },
+    ["developer/ui/underwater_overlay.gui"] = { runtime_max = 0, cap = 16, owner = "underwater tint (1 static)" },
     ["developer/tools/preview/controls.gui"] = { runtime_max = 1, cap = 16, owner = "preview controls" },
     ["mvtk/ui/letterbox_bars.gui"] = { runtime_max = 0, cap = 4, owner = "viewport" },
     -- Shipped max_slots is three: two headings plus three nodes per slot.

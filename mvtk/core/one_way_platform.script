@@ -593,15 +593,16 @@ function on_message(self, message_id, message, sender)
       dbg(self, "drop_through ignored sender=%s other=%s side=%s in_top=%s recent_top=%s", tostring(sender and sender.fragment), tostring(other_id), fmt_side(side), fmt_bool(in_top_sensor), fmt_bool(recent_top))
     end
   elseif message_id == END_PASS then
-    -- A climber stepped off a ladder onto this platform while passing up
-    -- through it (Stage 9 A48): close the pass now, so the player stands on a
-    -- floor. Standing on top touches only the top sensor, which never passes.
+    -- The player's soles are above this platform: a climber stepped off a
+    -- ladder onto it while passing up through it (Stage 9 A48), or a jump or
+    -- air dash carried the player above it and it is coming down again. Close
+    -- the pass now, so the player lands on a floor; standing on top touches only
+    -- the top sensor, which never passes. A pass window belongs to whichever
+    -- player part touched first (the root, or a bone-physics hurtbox or foot
+    -- probe), so the player's end closes them all.
     local other_id = message and message.other_id
-    if other_id then
-      self.pass_windows[other_id] = nil
-      local recent = self.player_recent[other_id]
-      if recent then recent.bottom = nil end
-    end
+    for id in pairs(self.pass_windows) do self.pass_windows[id] = nil end
+    for _, recent in pairs(self.player_recent) do recent.bottom = nil end
     self._forced_disable_until = 0
     set_collision_enabled(self, true)
     dbg(self, "end_pass other=%s", tostring(other_id))

@@ -1,6 +1,7 @@
 -- mvtk/hazards/laser.script
 local Pause = require "mvtk.core.pause"
 local HazardRegistry = require "mvtk.hazards.hazard_registry"
+local CrouchCover = require "mvtk.player.crouch_cover"
 
 go.property("damage", 15)
 go.property("damage_rate", 0.5)
@@ -38,6 +39,7 @@ function on_message(self, message_id, message, sender)
         local entity_id = message.other_id
         if message.other_group == hash("player") or message.other_group == hash("enemy") then
             if HazardRegistry.cooldown_ready(self.damage_cooldown, entity_id) then
+                if message.other_group == hash("player") and CrouchCover.blocks_fixture(sender) then return end
                 HazardRegistry.post_damage(entity_id, {
                     amount = self.damage,
                     source_actor = go.get_id(),

@@ -12,6 +12,11 @@
 -- stream_settings.room.actor_sleep (default true) turns this off. It is read
 -- through RuntimeSettings.section once per settings revision, so Game
 -- Settings overrides arrive without a per-message copy of the section.
+--
+-- An object whose own motion stands on its room's terrain (a Carryable, a
+-- Pushable Block) always waits instead, through note_object: with the room's
+-- collision off there is nothing under it, so it would fall through the floor
+-- (row GC-16). actor_sleep is the enemies' setting and does not apply to it.
 
 local StreamSettings = require "developer.config.stream_settings"
 
@@ -40,6 +45,12 @@ function M.note(self, message_id)
         if self._room_asleep then require("mvtk.enemies.decision_clock").reset(self) end
         self._room_asleep = nil
     end
+end
+
+-- Record a room "disable" or "enable" on an object that stands on its room's
+-- terrain. It waits while the room is hidden, whatever actor_sleep says.
+function M.note_object(self, message_id)
+    self._room_asleep = message_id == hash("disable") or nil
 end
 
 -- Test hook: forget the cached setting.

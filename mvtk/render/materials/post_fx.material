@@ -18,6 +18,41 @@ fragment_constants {
   type: CONSTANT_TYPE_USER
   value { y: 270.0 }
 }
+fragment_constants {
+  name: "grade"
+  type: CONSTANT_TYPE_USER
+  value { }
+}
+fragment_constants {
+  name: "grade_ch1"
+  type: CONSTANT_TYPE_USER
+  value { }
+}
+fragment_constants {
+  name: "grade_ch2"
+  type: CONSTANT_TYPE_USER
+  value { }
+}
+fragment_constants {
+  name: "grade_ch3"
+  type: CONSTANT_TYPE_USER
+  value { }
+}
+fragment_constants {
+  name: "grade_ch4"
+  type: CONSTANT_TYPE_USER
+  value { }
+}
+fragment_constants {
+  name: "grade_ch5"
+  type: CONSTANT_TYPE_USER
+  value { }
+}
+fragment_constants {
+  name: "grade_ch6"
+  type: CONSTANT_TYPE_USER
+  value { }
+}
 samplers {
   name: "scene"
   wrap_u: WRAP_MODE_CLAMP_TO_EDGE

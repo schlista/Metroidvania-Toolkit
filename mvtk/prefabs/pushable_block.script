@@ -65,12 +65,8 @@ local GROUND_NORMAL_Y = 0.55
 local GROUND_STICK_TIME = 0.12
 -- How far below its bottom the floor sweep still finds ground (px): it keeps a resting block grounded.
 local GROUND_SWEEP_SKIN = 2
-local HORIZONTAL_SWEEP_SKIN = 0.1
--- Raycast groups claim collision-group slots (see surface_classifier.lua), so
--- list only groups some collider uses; "bounds" is a Tiled layer name only.
-local BLOCK_SWEEP_GROUPS = {
-    SurfaceClassifier.GROUPS.SOLID,
-}
+local BlockPush = require "mvtk.world.block_push"
+local BLOCK_SWEEP_GROUPS = BlockPush.SWEEP_GROUPS
 
 local function chunk_component_url()
     return msg.url(nil, go.get_id(), hash("chunk"))
@@ -106,12 +102,12 @@ local function apply_push(self, dir_x, amount)
     self.push_vel_x = dir_sign * self.push_force * force_scale
 end
 
+-- A pull at speed 0 holds the block still: the player holds it without pulling, or a wall stops him.
 local function apply_pull(self, dir_x, speed, max_speed)
     local dir = tonumber(dir_x) or 0
     local requested_speed = math.abs(tonumber(speed) or 0)
     local command_cap = math.abs(tonumber(max_speed) or requested_speed)
     if math.abs(dir) < 0.01
-        or requested_speed <= 0
         or command_cap <= 0
         or requested_speed ~= requested_speed
         or command_cap ~= command_cap
@@ -124,67 +120,37 @@ local function apply_pull(self, dir_x, speed, max_speed)
     self.pull_active = true
     self.pull_vel_x = ((dir > 0) and 1 or -1) * requested_speed
     self.pull_max_speed = command_cap
+    -- A hold stops the block now. It has made the step it was sent in this frame's update; steered to a stop only
+    -- at its next 60 Hz step, it slid on for the rest of one (5.8 px at 60 Hz on a shifted frame clock) into the
+    -- player who had turned to push it.
+    if requested_speed == 0 then self.vel_x = 0 end
 end
 
+-- The block's horizontal move against walls (mvtk/world/block_push.lua sweep, which the pushing player uses
+-- to know the step before the block makes it).
 local function sweep_horizontal(self, world_pos, delta_x)
-    local distance = math.abs(tonumber(delta_x) or 0)
-    if distance <= 0.0001 then
-        return delta_x, false
-    end
-    if not (physics and physics.raycast) then
-        return 0, true, true
-    end
+    return BlockPush.sweep(world_pos, self.capture_width, self.capture_height, delta_x)
+end
 
-    local dir = delta_x > 0 and 1 or -1
-    local half_w = math.max(0.5, (tonumber(self.capture_width) or 128) * 0.5)
-    local half_h = math.max(0.5, (tonumber(self.capture_height) or 128) * 0.5)
-    local leading_x = (world_pos.x or 0) + dir * half_w
-    local target_x = leading_x + delta_x
-    local y_inset = math.max(0, half_h - 0.5)
-    local sample_offsets = { -y_inset, 0, y_inset }
-    local nearest = distance
-    local blocked = false
-    local successful_cast = false
-    local failed_cast = false
-
-    -- Cast the leading face at both corners and the centre. The generated
-    -- block collider uses capture_width/capture_height as its full extents,
-    -- so clamping the centre by the nearest leading-face hit is a swept-box
-    -- guard for the axis-aligned horizontal movement used by push and pull.
-    for _, offset_y in ipairs(sample_offsets) do
-        local from = vmath.vector3(leading_x, (world_pos.y or 0) + offset_y, world_pos.z or 0)
-        local to = vmath.vector3(target_x, from.y, from.z)
-        local ok, hit = pcall(physics.raycast, from, to, BLOCK_SWEEP_GROUPS)
-        if ok then
-            successful_cast = true
-            if hit then
-                local normal_x = tonumber(hit.normal and hit.normal.x) or 0
-                local hit_distance = nil
-                if hit.position and hit.position.x then
-                    hit_distance = ((hit.position.x or leading_x) - leading_x) * dir
-                elseif tonumber(hit.fraction) then
-                    hit_distance = distance * clamp(tonumber(hit.fraction), 0, 1)
-                end
-                if hit_distance and hit_distance >= -HORIZONTAL_SWEEP_SKIN
-                    and math.abs(normal_x) > 0.25 then
-                    nearest = math.min(nearest, math.max(0, hit_distance))
-                    blocked = true
-                end
-            end
-        else
-            failed_cast = true
-        end
+-- A push by the player (mvtk/player/block_grab_contact.lua): this frame's step at `speed` px/s for `dt` seconds,
+-- made at once against walls, so the block is where the player expects it when the physics step runs, whichever
+-- of their scripts updated first. The player walks the same step in the same frame. The block then stands: it
+-- moves only while he pushes. Pushed from each contact instead, it pushed on one frame and glided on the next two
+-- while the player, faster than the block, ran into it and was thrown back, in a three-frame stutter (station 25
+-- of the ability gym, 2026-11-25).
+local function drive_push(self, dir_x, speed, dt)
+    local dir = tonumber(dir_x) or 0
+    speed, dt = math.abs(tonumber(speed) or 0), tonumber(dt) or 0
+    if math.abs(dir) < 0.01 or speed ~= speed or speed == math.huge or not (dt > 0 and dt < 1) then
+        return
     end
-
-    -- A transient raycast API failure must fail closed. Moving the full step
-    -- here would reintroduce the exact dt-spike tunnelling this sweep prevents.
-    if failed_cast or not successful_cast then
-        return 0, true, true
+    if self.push_max_speed > 0 then speed = math.min(speed, self.push_max_speed) end
+    self.push_active, self.vel_x = false, 0
+    local step = ((dir > 0) and 1 or -1) * speed * dt
+    local allowed = sweep_horizontal(self, go.get_world_position(), step)
+    if allowed ~= 0 then
+        go.set_position(go.get_position() + vmath.vector3(allowed, 0, 0))
     end
-    if blocked then
-        return dir * math.max(0, nearest - HORIZONTAL_SWEEP_SKIN), true
-    end
-    return delta_x, false
 end
 
 -- Painted terrain bodies (group solid) mask only the player and enemies, so this kinematic body (group
@@ -1013,7 +979,9 @@ function on_message(self, message_id, message, sender)
     elseif message_id == ROOM_LOAD_MSG and self.reset_on_room_load then
         reset_block(self)
     elseif message_id == ROOM_DISABLE_MSG or message_id == ROOM_ENABLE_MSG then
-        require("mvtk.map.streaming.room_sleep").note(self, message_id)
+        -- Always, whatever "Enemies wait in hidden rooms" says: with that setting off the block used to fall out of
+        -- the world in a hidden room and never come back (row GC-16).
+        require("mvtk.map.streaming.room_sleep").note_object(self, message_id)
     elseif message_id == CONTACT_POINT_RESPONSE_MSG then
         local Pause = require "mvtk.core.pause"
         if Pause.get() or (Pause.scale and Pause.scale() <= 0) then return end
@@ -1029,33 +997,32 @@ function on_message(self, message_id, message, sender)
                 self._contact_fix_x, self._contact_fix_y = ax + nx * correction, ay + ny * correction
             end
         end
-        if player_contact and math.abs(nx) > 0.45 then
-            local applied_impulse = tonumber(message and message.applied_impulse) or 0
-            if applied_impulse > 0 or dist > 0.25 then
-                -- Contact normals on the block point away from the player, which is
-                -- also the direction the block should move when pushed.
-                apply_push(self, nx, math.max(applied_impulse, dist * 140))
-            end
-        elseif not player_contact and ny > GROUND_NORMAL_Y then
+        -- The player's own contacts move nothing here: he pushes the block from his script (drive_push). Pushed by
+        -- its contacts too, it moved twice in a frame, and from a foot box before his body reached it.
+        if player_contact then
+            return
+        elseif ny > GROUND_NORMAL_Y then
             self.ground_contact_t = GROUND_STICK_TIME
             self.is_grounded = true
             if self.vel_y < 0 then self.vel_y = 0 end
-        elseif not player_contact and ny < -GROUND_NORMAL_Y then
+        elseif ny < -GROUND_NORMAL_Y then
             if self.vel_y > 0 then self.vel_y = 0 end
         end
-        if not player_contact then
-            local dot = self.vel_x * nx + self.vel_y * ny
-            if dot < 0 then
-                self.vel_x = self.vel_x - dot * nx
-                self.vel_y = self.vel_y - dot * ny
-            end
+        local dot = self.vel_x * nx + self.vel_y * ny
+        if dot < 0 then
+            self.vel_x = self.vel_x - dot * nx
+            self.vel_y = self.vel_y - dot * ny
         end
     elseif message_id == PUSH_CONTACT_MSG then
-        apply_push(
-            self,
-            message and message.direction_x,
-            message and message.amount
-        )
+        if message and message.speed ~= nil then
+            drive_push(self, message.direction_x, message.speed, message.dt)
+        else
+            apply_push(
+                self,
+                message and message.direction_x,
+                message and message.amount
+            )
+        end
     elseif message_id == BLOCK_PULL_MSG then
         apply_pull(
             self,

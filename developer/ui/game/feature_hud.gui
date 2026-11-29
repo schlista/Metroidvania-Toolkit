@@ -314,5 +314,57 @@ nodes {
 
   font_size: 14
 }
+nodes {
+  size { x: 182.0 y: 18.0 }
+  color { x: 0.06 y: 0.08 z: 0.12 }
+  type: TYPE_BOX
+  id: "colors_root"
+  pivot: PIVOT_NW
+  parent: "root"
+  alpha: 0.75
+  enabled: false
+}
+nodes {
+  size { x: 58.0 y: 8.0 }
+  type: TYPE_BOX
+  id: "colors_segment"
+  pivot: PIVOT_NW
+  parent: "colors_root"
+  enabled: false
+}
+nodes {
+  scale { x: 1.285714286 y: 1.285714286 }
+  size { x: 155.555555556 y: 23.333333333 }
+  type: TYPE_TEXT
+  font: "system"
+  id: "oxygen_root"
+  pivot: PIVOT_NW
+  parent: "root"
+  enabled: false
+
+  font_size: 14
+}
+nodes {
+  position { y: -17.111111111 }
+  size { x: 155.555555556 y: 6.222222222 }
+  color { x: 0.12 y: 0.14 z: 0.18 }
+  type: TYPE_BOX
+  id: "oxygen_background"
+  pivot: PIVOT_NW
+  parent: "oxygen_root"
+  inherit_alpha: true
+  size_mode: SIZE_MODE_MANUAL
+}
+nodes {
+  position { y: -17.111111111 }
+  size { x: 155.555555556 y: 6.222222222 }
+  color { x: 0.35 y: 0.8 z: 1.0 }
+  type: TYPE_BOX
+  id: "oxygen_fill"
+  pivot: PIVOT_NW
+  parent: "oxygen_root"
+  inherit_alpha: true
+  size_mode: SIZE_MODE_MANUAL
+}
 adjust_reference: ADJUST_REFERENCE_PARENT
 max_nodes: 128

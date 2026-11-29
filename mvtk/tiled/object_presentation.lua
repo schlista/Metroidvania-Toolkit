@@ -66,10 +66,48 @@ function M.emit(event, state, removed, owner)
     if not (e.callback and invoke(e, key(owner), event)) then e.pending_event = event end
     return true
 end
-function M.visible(visible, owner)
+function M.visible(visible, owner, record_visibility)
     local e = entry(owner)
-    e.visible = visible
+    if record_visibility then
+        -- The companion's hold composes with visibility owned by a behavior.
+        e.presence_held = not visible
+        e.record_visibility = true
+    else
+        e.visible = visible
+    end
     if e.callback then invoke(e, key(owner)) end
+end
+-- The orb uses this for separately baked replacement artwork.
+function M.show_with_style(visible, material, duration, pulse_time, pulse_alpha)
+    local id = key()
+    local e = entry()
+    e.visible, e.style = visible, {
+        material = material, duration = duration, pulse_time = pulse_time, pulse_alpha = pulse_alpha,
+    }
+    if e.callback then invoke(e, id) end
+end
+
+-- A reveal fades to the authored opacity, then the visible art can pulse.
+-- Hiding cancels either animation and resets opacity in the same frame.
+function M.animate_alpha(go_api, sprite_url, visible, alpha, duration, pulse_time, pulse_alpha)
+    go_api.cancel_animations(sprite_url, "tint.w")
+    local fade = visible and duration > 0
+    go_api.set(sprite_url, "tint.w", visible and not fade and alpha or 0)
+    if not visible then return end
+
+    local pulse
+    if pulse_time and pulse_time > 0 then
+        pulse = function()
+            go_api.animate(sprite_url, "tint.w", go_api.PLAYBACK_LOOP_PINGPONG, alpha * pulse_alpha,
+                go_api.EASING_INOUTSINE, pulse_time)
+        end
+    end
+    if fade then
+        go_api.animate(sprite_url, "tint.w", go_api.PLAYBACK_ONCE_FORWARD, alpha,
+            go_api.EASING_OUTQUAD, duration, 0, pulse)
+    elseif pulse then
+        pulse()
+    end
 end
 -- Optional transforms for the default image when a behavior state has no
 -- dedicated artwork. Explicit art_state images always take precedence.

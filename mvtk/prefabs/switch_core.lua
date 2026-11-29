@@ -159,7 +159,9 @@ function M.init(self, options)
     end
 
     update_sprite(self)
-    sync_call_switch(self)
+    -- A live-appearance companion may initialize after the lever. The first
+    -- unheld update can sync the call switch once presence has been decided.
+    if not (options and options.can_act) then sync_call_switch(self) end
 end
 
 function M.final(self)
@@ -182,11 +184,21 @@ function M.call(self)
     PU.play_sound(self.sound_on, { room_id = self.room_id })
 end
 
+local function reset_pulse(self)
+    emit_trigger(self, self.msg_off, "off")
+    PU.play_sound(self.sound_off, { room_id = self.room_id })
+end
+
 function M.update(self, dt)
     if self.cooldown_t and self.cooldown_t > 0 then
         self.cooldown_t = math.max(0, self.cooldown_t - dt)
     end
     sync_call_switch(self)
+    if self.pending_reset_pulses and not require("mvtk.core.pause").get() then
+        local count = self.pending_reset_pulses
+        self.pending_reset_pulses = nil
+        for _ = 1, count do reset_pulse(self) end
+    end
 end
 
 function M.on_message(self, message_id, message, sender)
@@ -230,8 +242,12 @@ function M.on_message(self, message_id, message, sender)
             -- Pause.delay: menu pause keeps engine timers running (mvtk/core/pause.lua),
             -- and paused receivers must not see the reset arrive mid-menu.
             require("mvtk.core.pause").delay(self.reset_delay, function()
-                emit_trigger(self, self.msg_off, "off")
-                PU.play_sound(self.sound_off, { room_id = self.room_id })
+                local can_act = self.switch_options and self.switch_options.can_act
+                if can_act and not can_act(self) then
+                    self.pending_reset_pulses = (self.pending_reset_pulses or 0) + 1
+                    return
+                end
+                reset_pulse(self)
             end)
         end
     end

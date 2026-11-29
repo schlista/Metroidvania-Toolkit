@@ -7,8 +7,9 @@ return {
     -- count_in_census=false to exclude one type within a counted category.
     exclude_categories = {consumable=true, currency=true, material=true, powerup=true},
     -- How objects with a world-state condition (appear_when / remove_when)
-    -- count. 'when_present' counts one only while its condition lets it exist:
-    -- it joins the totals once it appears and leaves them once it is removed.
+    -- count. 'when_present' includes eligible pickups waiting to appear and
+    -- drops them when their remove condition holds. Other objects join the
+    -- totals when present and leave them when removed.
     -- 'always' counts every such object from the start, present or not.
     count_presence_gated = "when_present",
 }

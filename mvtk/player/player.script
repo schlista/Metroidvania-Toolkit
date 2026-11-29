@@ -157,8 +157,6 @@ local Items = Util.require_config("developer.config.items")
 -- Literal require: the Map Marker action needs it at chunk time (AUDIT_BUILD_BUNDLING row 8).
 local ScreenshotMarkers = require "mvtk.map.screenshot_markers"
 local RoomManager = Util.require_module("mvtk.map.streaming.room_manager")
--- Second unlock store consulted by the ability gates (see ability_unlocked_any_store).
-local Progression = Util.require_module("mvtk.game.progression.progression_manager")
 
 PlayerResources.configure({
   EnergyState = EnergyState,
@@ -239,10 +237,7 @@ local function ability_unlocked_any_store(id)
     if ok and unlocked then return true, "ability_manager", defined end
   end
 
-  if Progression and Progression.is_ability_unlocked then
-    local ok, unlocked = pcall(Progression.is_ability_unlocked, id)
-    if ok and unlocked then return true, "progression", defined end
-  end
+  if PlayerResources.progression_has_ability(id) then return true, "progression", defined end
 
   if Flags and Flags.get then
     local ok, flagged = pcall(Flags.get, id)
@@ -411,7 +406,6 @@ local DAMAGE_MSG = hash("mvtk_apply_damage")
 local RESTORE_MSG = C.MSG.RESTORE_HEALTH
 local RESET_MOTION_MSG = (C.MSG and C.MSG.RESET_MOTION) or hash("mvtk_reset_motion")
 local HEAL_MSG = hash("heal")
-local PUSH_CONTACT_MSG = hash("mvtk_push_contact")
 local BLOCK_PULL_MSG = hash("mvtk_block_pull")
 local CONTACT_POINT_RESPONSE_MSG = hash("contact_point_response")
 local TRIGGER_RESPONSE_MSG = hash("trigger_response")
@@ -503,10 +497,12 @@ local function update_block_grab_latch(self, input, dt)
   end
 end
 
-local function apply_block_grab_motion(self, input)
+local function apply_block_grab_motion(self, input, dt)
   local grab = self._block_grab
   if not grab then
     self._block_grab_motion = nil
+    -- Walking into the block he last touched pushes it, both moving at its push speed.
+    BlockGrabContact.free_push(self, input, dt)
     return
   end
 
@@ -520,27 +516,53 @@ local function apply_block_grab_motion(self, input)
   self.facing = block_dir
   local move_x = (input and input.move_x) or 0
   local relative_input = move_x * block_dir
+  local pull_speed = math.max(0, tonumber(self._block_grab_cfg.pull_speed) or 0)
   if relative_input > 0.1 then
+    local was_pulling = self._block_grab_motion == "pull"
     self._block_grab_motion = "push"
+    if was_pulling then
+      -- The block still makes the pull step it was sent: he makes it with it, stands, and it holds after it.
+      -- Left to turn round at his own pace, he backed away while it came on into him and he was shoved.
+      self.vx = 0
+      self._move_dx_correction = BlockGrabContact.idle_step(grab, true) * dt
+      msg.post(grab.block_id, BLOCK_PULL_MSG, { dir = -block_dir, speed = 0, max_speed = pull_speed, from = msg.url() })
+    else
+      BlockGrabContact.idle_step(grab, false)
+      BlockGrabContact.held_push(self, grab, dt)
+    end
   elseif relative_input < -0.1 then
     local was_pulling = self._block_grab_motion == "pull"
     self._block_grab_motion = "pull"
-    local pull_speed = math.max(0, tonumber(self._block_grab_cfg.pull_speed) or 0)
     local speed = pull_speed * math.min(1, math.abs(move_x))
     local move_dir = -block_dir
     -- Prime the block one frame before the player starts walking backward.
     -- Defold dispatches the pull message after this update callback; without
     -- this hand-off frame both actors can retain a permanent one-frame gap.
-    self.vx = was_pulling and (move_dir * speed) or 0
+    -- After it the block follows the player's own last move (pull_step).
+    local block_speed
+    BlockGrabContact.stop_push(self)
+    self.vx, block_speed = BlockGrabContact.pull_step(self, grab, move_dir, speed, was_pulling, dt)
     self._move_dx_correction = nil
     msg.post(grab.block_id, BLOCK_PULL_MSG, {
       dir = move_dir,
-      speed = speed,
+      speed = block_speed,
       max_speed = pull_speed, -- pull-only cap; already scaled by PlayerScale
       from = msg.url(),
     })
   else
+    local was_pulling = self._block_grab_motion == "pull"
     self._block_grab_motion = "pull_idle"
+    -- A held block stays where it is, and so does the player (idle_step): let go
+    -- of the direction mid-pull and neither slides on. A pushed block stands already.
+    BlockGrabContact.stop_push(self)
+    self.vx = BlockGrabContact.idle_step(grab, was_pulling)
+    self._move_dx_correction = nil
+    msg.post(grab.block_id, BLOCK_PULL_MSG, {
+      dir = -block_dir,
+      speed = 0,
+      max_speed = pull_speed,
+      from = msg.url(),
+    })
   end
 end
 
@@ -556,6 +578,7 @@ local function reset_motion_state(self, reason)
   self.pos = go.get_position()
   ensure_player_render_z(self)
   self.grounded = false
+  self._landing_air_time = nil
   self._ground_normal = nil
   self._ground_is_platform = false
   local timers = require "mvtk.player.timers"
@@ -572,6 +595,7 @@ local function reset_motion_state(self, reason)
   self._push_block_t = 0
   self._push_block_dir = 0
   self._push_block_id = nil
+  self._block_push = nil
   self._interact_held = false
   clear_block_grab(self)
   self._air_dashes_left = (self._cfg and self._cfg.air_dash and self._cfg.air_dash.max_air_dashes) or 1
@@ -605,6 +629,7 @@ local function reset_motion_state(self, reason)
   self._pound_prev = 0
   timers.clear_window(self, "_platform_drop_t")
   timers.clear_window(self, "_one_way_ground_bypass_t")
+  self._platform_drop_only = nil
   self._grapple_active = false
   self._grapple_anchor = nil
   self._anim_lock_t = 0
@@ -827,6 +852,9 @@ function init(self)
     -- before PSTATE.init installs the settings fallback metatable.
     high_jump = copy_table(PS.high_jump),
     extra_air_dash = copy_table(PS.extra_air_dash),
+    -- Ground Pound's unlock sets `enabled` on this copy. Without it a starting unlock is
+    -- never mapped and the slam reads the shared settings, where it is off.
+    ground_pound = copy_table(PS.ground_pound),
     -- Pass the game_config.player.swim gate/gravity controls into player_state
     -- explicitly alongside the resolved movement settings.
     swim = SWIM_CFG,
@@ -1026,6 +1054,112 @@ end
 
 local apply_force_falling = PlayerMovement.apply_force_falling
 
+-- A Jump press of this frame, taken in update once the frame's whole input is in (on_input
+-- notes it): Defold delivers a frame's actions in the order of its action table's hash
+-- buckets, so a press read in on_input could see only part of its own frame's stick, or last
+-- frame's (player_state.lua note_slide_press; plan row GC-24). S is the frame's input after
+-- the stick rule (movement.lua filter_input).
+local function jump_press(self, S)
+  local down_pressed = S and (S.move_y or 0) < -0.5
+  one_way_log(self, "JUMP pressed down=%s one_way=%s", tostring(down_pressed), tostring(self._one_way))
+  if down_pressed and self.grounded and not self._super_jump_ready then
+    local timers = require "mvtk.player.timers"
+    local dropped = false
+    if self._ground_is_platform then
+      timers.extend_window(self, "_platform_drop_t", 0.35)
+      -- A bone-feet hero's collider stops 56 px over his soles, so a one-way's top sensor may never
+      -- tell him the platform (no _one_way): pass the body the ground probe found under him, and
+      -- only that one (bone_physics.lua resolve_ground; Codex's second review, findings 2 and 4).
+      local ground = self._bone_physics
+      if ground and ground.last_ground_id and require("mvtk.player.collider_bounds").bone_feet(ground) then
+        self._platform_drop_only, self._platform_drop_bottom = ground.last_ground_id, nil
+        self._platform_drop_top = ground.last_ground_top
+      end
+      PSTATE.set_grounded(self, false)
+      self.grounded = false
+      self.vy = math.min(self.vy or 0, -60)
+      dropped = true
+    end
+    if self._one_way then
+      -- The player is never told when it leaves a one-way platform, so the
+      -- remembered one can be stale. Drop only through the platform underfoot:
+      -- dropping "through" a stale one placed the player below solid floor.
+      -- His soles as the ground solver puts them on a floor (collider_bounds.lua): a bone-feet
+      -- hero stands 132 px over his root, not the collider's 60, and was never on the platform
+      -- (Codex's second review of the movement fixes, findings 2 and 4).
+      local half_h = self.collider_half_height or 60
+      local px = self.pos and self.pos.x or 0
+      local feet_y = (self.pos and self.pos.y or 0) + require("mvtk.player.collider_bounds").bottom(self)
+      local top = self._one_way_bounds_top
+      local left, right = self._one_way_bounds_left, self._one_way_bounds_right
+      local on_platform = (not top or math.abs(feet_y - top) <= math.max(12, half_h * 0.5))
+        and (not left or px >= left) and (not right or px <= right)
+      if not on_platform then
+        one_way_log(self, "ignoring stale one-way platform %s", tostring(self._one_way))
+        self._one_way = nil
+      end
+    end
+    if self._one_way then
+      one_way_log(self, "posting drop_through to %s", tostring(self._one_way))
+      pcall(msg.post, self._one_way, hash("drop_through"), {
+        other_id = go.get_id(),
+      })
+      local drop_pos = nil
+      local bounds_bottom = self._one_way_bounds_bottom
+      -- A bone-feet hero falls through this platform only, until he is clear of its underside
+      -- (bone_physics.lua resolve_ground): a one-way below it holds him again. The move under the
+      -- platform below, sized for a collider on its feet, would put his soles past any step
+      -- within 200 px of it. The sprite hero keeps that move.
+      local bone_feet = require("mvtk.player.collider_bounds").bone_feet(self._bone_physics)
+      if bone_feet then self._platform_drop_only, self._platform_drop_bottom = self._one_way.path, bounds_bottom end
+      self._platform_drop_top = bone_feet and self._one_way_bounds_top or nil
+      if bounds_bottom and not bone_feet then
+        local half_h = self.collider_half_height or 60
+        local target_y = bounds_bottom - half_h - 8
+        drop_pos = vmath.vector3(self.pos.x, target_y, self.pos.z or 0)
+        one_way_log(self, "manual drop teleport bounds_bottom=%.1f target_y=%.1f", bounds_bottom, target_y)
+      end
+      timers.extend_window(self, "_platform_drop_t", 0.5)
+      apply_force_falling(self, {
+        reason = "one_way_drop",
+        -- The sprite's move keeps its 20 draws without ground; the scoped pass needs none, and
+        -- 20 draws from rest fall 260 px past every floor.
+        frames = bone_feet and 0 or ONE_WAY_DROP_BYPASS_FRAMES,
+        vy = math.min(self.vy or 0, -200),
+        pos = drop_pos,
+      })
+      dropped = true
+    end
+    if dropped then
+      return
+    end
+  end
+  local was_grounded = self.grounded and true or false
+  local extra_before = self._extra_jumps or 0
+  local ok = PSTATE.request_jump(self, S)
+  one_way_log(
+    self,
+    "request_jump ok=%s was_grounded=%s coyote=%.3f extra_before=%d wall_contact=%s one_way=%s",
+    tostring(ok),
+    tostring(was_grounded),
+    tonumber(self._coyote_t) or 0,
+    tonumber(extra_before) or 0,
+    tostring(self._wall_contact),
+    tostring(self._one_way)
+  )
+  if ok and not self._ledge_climbing then
+    -- Fallback probe to open upward one-way platforms even when side-overlap timing is missed.
+    probe_upward_one_way(self)
+    -- Don't use anim_once_lock - let the animation state system handle it
+    -- The double_jump_t timer will trigger the animation via the state system
+    if (not was_grounded) and extra_before > 0 then
+      -- Timer is set in player_state.lua when double jump is performed
+    else
+      anim_once(self, "jump")
+    end
+  end
+end
+
 function on_input(self, action_id, action)
   if self._is_dead then
     -- Keep the current controller registry accurate while the dead player ignores gameplay.
@@ -1072,98 +1206,24 @@ function on_input(self, action_id, action)
     return
   end
   if Bindings.is("JUMP", action_id) and action.pressed then
-    local S = input_controller and input_controller.get_state and input_controller.get_state() or nil
-    local down_pressed = S and (S.move_y or 0) < -0.5
-    one_way_log(self, "JUMP pressed down=%s one_way=%s", tostring(down_pressed), tostring(self._one_way))
-    if down_pressed and self.grounded and not self._super_jump_ready then
-      local timers = require "mvtk.player.timers"
-      local dropped = false
-      if self._ground_is_platform then
-        timers.extend_window(self, "_platform_drop_t", 0.35)
-        PSTATE.set_grounded(self, false)
-        self.grounded = false
-        self.vy = math.min(self.vy or 0, -60)
-        dropped = true
-      end
-      if self._one_way then
-        -- The player is never told when it leaves a one-way platform, so the
-        -- remembered one can be stale. Drop only through the platform underfoot:
-        -- dropping "through" a stale one placed the player below solid floor.
-        local half_h = self.collider_half_height or 60
-        local px = self.pos and self.pos.x or 0
-        local feet_y = (self.pos and self.pos.y or 0) - half_h
-        local top = self._one_way_bounds_top
-        local left, right = self._one_way_bounds_left, self._one_way_bounds_right
-        local on_platform = (not top or math.abs(feet_y - top) <= math.max(12, half_h * 0.5))
-          and (not left or px >= left) and (not right or px <= right)
-        if not on_platform then
-          one_way_log(self, "ignoring stale one-way platform %s", tostring(self._one_way))
-          self._one_way = nil
-        end
-      end
-      if self._one_way then
-        one_way_log(self, "posting drop_through to %s", tostring(self._one_way))
-        pcall(msg.post, self._one_way, hash("drop_through"), {
-          other_id = go.get_id(),
-        })
-        local drop_pos = nil
-        local bounds_bottom = self._one_way_bounds_bottom
-        if bounds_bottom then
-          local half_h = self.collider_half_height or 60
-          local target_y = bounds_bottom - half_h - 8
-          drop_pos = vmath.vector3(self.pos.x, target_y, self.pos.z or 0)
-          one_way_log(self, "manual drop teleport bounds_bottom=%.1f target_y=%.1f", bounds_bottom, target_y)
-        end
-        timers.extend_window(self, "_platform_drop_t", 0.5)
-        apply_force_falling(self, {
-          reason = "one_way_drop",
-          frames = ONE_WAY_DROP_BYPASS_FRAMES,
-          vy = math.min(self.vy or 0, -200),
-          pos = drop_pos,
-        })
-        dropped = true
-      end
-      if dropped then
-        return
-      end
-    end
-    local was_grounded = self.grounded and true or false
-    local extra_before = self._extra_jumps or 0
-    local ok = PSTATE.request_jump(self, S)
-    one_way_log(
-      self,
-      "request_jump ok=%s was_grounded=%s coyote=%.3f extra_before=%d wall_contact=%s one_way=%s",
-      tostring(ok),
-      tostring(was_grounded),
-      tonumber(self._coyote_t) or 0,
-      tonumber(extra_before) or 0,
-      tostring(self._wall_contact),
-      tostring(self._one_way)
-    )
-    if ok and not self._ledge_climbing then
-      -- Fallback probe to open upward one-way platforms even when side-overlap timing is missed.
-      probe_upward_one_way(self)
-      -- Don't use anim_once_lock - let the animation state system handle it
-      -- The double_jump_t timer will trigger the animation via the state system
-      if (not was_grounded) and extra_before > 0 then
-        -- Timer is set in player_state.lua when double jump is performed
-      else
-        anim_once(self, "jump")
-      end
-    end
+    -- Taken in this frame's update with the frame's whole input (jump_press).
+    self._press_jump = jump_press
+    self._press_gen = input_controller.block_generation and input_controller.block_generation()
   end
   if (Bindings.is("SLIDE", action_id)) and not self._ledge_kinematic then
-    if action.pressed then 
-      local S = input_controller and input_controller.get_state and input_controller.get_state() or nil
-      local handled = PSTATE.request_slide_press(self, S, SwimState.request_dash)
-      local overrides = self._overrides or {}
-      local air_dash_enabled = overrides.air_dash and overrides.air_dash.enabled
-      local slide_enabled = overrides.slide and overrides.slide.enabled
-      local mode = self.grounded and "ground" or "air"
-      input_log(string.format(
-        "[INPUT] SLIDE pressed mode=%s grounded=%s air_dash_enabled=%s slide_enabled=%s handled=%s",
-        tostring(mode), tostring(self.grounded), tostring(air_dash_enabled),
-        tostring(slide_enabled), tostring(handled)))
+    -- Taken in this frame's update once the frame's whole input is in
+    -- (player_state.lua note_slide_press): the engine may deliver the stick after it.
+    -- A swimmer's press still goes to the swim dash on the spot; it waits for its
+    -- own 60 Hz opening (swim_state.lua request_dash).
+    if action.pressed then
+      if self._in_water then
+        PSTATE.request_slide_press(self, input_controller.get_state(), SwimState.request_dash)
+      else
+        PSTATE.note_slide_press(self)
+        self._press_gen = input_controller.block_generation and input_controller.block_generation()
+      end
+      input_log(string.format("[INPUT] SLIDE pressed grounded=%s water=%s", tostring(self.grounded),
+        tostring(self._in_water)))
     end
     if action.released then PSTATE.request_slide_release(self) end
   end
@@ -1216,6 +1276,7 @@ local function enter_water_state(self, source_id, opts)
       SwimState.stop_propulsion()
       self._water_wading = wading
       PSTATE.set_water(self, not wading)
+      ParrySystem.cancel_if_swimming(PlayerCombatActions.is_swimming(self))
     end
     return
   end
@@ -1231,13 +1292,14 @@ local function enter_water_state(self, source_id, opts)
 
   SwimState.reset_params()
   if opts.swim_params then SwimState.set_params(opts.swim_params) end
+  SwimState.set_body(self)
   SwimState.enter_water(surface_y, player_pos.y, {
     source = source_id,
     surface_known = opts.surface_y ~= nil,
-    oxygen_enabled = self._oxygen_enabled,
   })
   self._water_wading = wading
   if not wading then PSTATE.set_water(self, true) end
+  ParrySystem.cancel_if_swimming(PlayerCombatActions.is_swimming(self))
   pcall(msg.post, msg.url("main:/underwater_overlay#underwater_overlay"), hash("underwater_set"), { enabled = true })
 
   -- Successful arming is routine and repeats every time the player crosses the
@@ -1342,16 +1404,29 @@ function update(self, dt)
   self._water_grace_spent = nil
   self._compact_roll_exit, self._slide_exit_elapsed, self._dash_exit_elapsed = nil, nil, nil
   PlayerSurfaceEffects.advance(self, dt, Pause)
-  if RoomArrival.update(self, RoomManager, nil, dt) or (Pause and Pause.get and Pause.get()) then
+  -- The death screen holds the game from the frame of a death. A body that
+  -- died in the air keeps falling under that hold, at full speed, until it
+  -- comes to rest (player_death.lua snap_dead_to_ground): the corpse never
+  -- hangs mid-air.
+  local paused = Pause and Pause.get and Pause.get()
+  local falling_body = paused and self._is_dead and not self._death_settled
+  if RoomArrival.update(self, RoomManager, nil, dt) or (paused and not falling_body) then
+    -- Arrival alone holds the cadence for a continuous underwater transfer.
+    if paused and (self._in_water or self._water_wading) then SwimState.reset_low_air_warning() end
     self._vertical_grid = nil
     if self._movement_windows then PSTATE.interrupt_window_handoffs(self) end
+    -- A Jump or Dash press of a held frame is not kept for when the hold ends
+    -- (player_state.lua note_slide_press).
+    self._press_jump, self._press_slide = nil, nil
     input_controller.begin_frame()
     return
   end
-  local timescale = (Pause and (Pause.dt_scale or Pause.scale) and (Pause.dt_scale or Pause.scale)()) or 1.0
+  local timescale = falling_body and 1
+    or (Pause and (Pause.dt_scale or Pause.scale) and (Pause.dt_scale or Pause.scale)()) or 1.0
   -- Snap the raw engine dt to the display interval (mvtk/core/frame_clock.lua)
   -- before scaling: vsync jitter otherwise becomes uneven per-frame steps.
   dt = FrameClock.snap(dt) * timescale
+  self._ground_step_dt = dt
 
   -- Debug: report which player instance is active and its position
   if Debug.global.enable or Debug.gameplay.player then
@@ -1409,6 +1484,7 @@ function update(self, dt)
   end
   PlayerInteraction.filter_input(self, input)
   self._interact_held = input.interact_held == true
+  self._stick_scale = nil
   if self._movement_modifiers then
     local mult = 1.0
     for _, v in pairs(self._movement_modifiers) do
@@ -1419,15 +1495,42 @@ function update(self, dt)
     if mult ~= 1.0 then
       input.move_x = (input.move_x or 0) * mult
       input.move_y = (input.move_y or 0) * mult
+      -- A press of this frame reads the thumb, not the scaled stick (player_state.lua press_input).
+      self._stick_scale = mult
     end
   end
-  LadderClimb.filter_climb_input(self, input)
+  LadderClimb.filter_input(self, input)
+  -- A noted press is dropped when what on_input checked has changed since: gameplay
+  -- input blocked in between (a lore popup opening), death, or a ladder climb begun
+  -- (on_input's ladder branch owns Jump and Dash there). A hit is no reason.
+  if (self._press_jump or self._press_slide) and (self._is_dead or (self._in_climb and not self._in_water)
+    or (input_controller.get_blocked and input_controller.get_blocked())
+    or (input_controller.block_generation and input_controller.block_generation() ~= self._press_gen)) then
+    self._press_jump, self._press_slide = nil, nil
+  end
+  -- This frame's Jump press, then its Dash press, with the frame's whole stick read by the stick rule.
+  local jump_now = self._press_jump
+  if jump_now then
+    self._press_jump = nil
+    if not self._is_dead then
+      local px, py = self.pos.x, self.pos.y
+      jump_now(self, PSTATE.press_input(self, input))
+      -- A drop through a one-way platform puts him under it at once. In on_input
+      -- that came before this frame's position snapshot; keep it so, or the solver
+      -- and the room guard see travel from above the platform (Codex's review, 2).
+      if self.pos.x ~= px or self.pos.y ~= py then
+        prev_pos.x, prev_pos.y, prev_pos.z = self.pos.x, self.pos.y, self.pos.z
+      end
+    end
+  end
+  PSTATE.take_slide_press(self, input, SwimState.request_dash)
   -- ============================================================================
   -- INPUT BUFFERING: Capture attack inputs BEFORE any lock-based zeroing.
   -- Queue up to 2 presses per type so button mashing during animations
   -- chains into follow-up attacks automatically.
   -- ============================================================================
-  if input.light_down then
+  PlayerCombatActions.filter_swim_attacks(self, input)
+  if input.light_down and not input._swim_drop_light_press then
     self._light_buffer_count = math.min((self._light_buffer_count or 0) + 1, self._attack_queue_max or 2)
   end
   if input.heavy_down then
@@ -1491,11 +1594,13 @@ function update(self, dt)
     self._attack_update_ctx = attack_update_ctx
   end
   attack_update_ctx.grounded = self.grounded
+  attack_update_ctx.swimming = PlayerCombatActions.is_swimming(self)
   AttackExecutor.update(self, dt, attack_update_ctx)
 
   if self._is_dead then
     -- Dead bodies should keep falling until ground contact, even inside water.
     self._vertical_grid = nil
+    self._landing_air_time = nil
     self._in_climb = false
     if PSTATE.clear_ledge_state then PSTATE.clear_ledge_state(self) end
     self.vx = 0
@@ -1578,8 +1683,7 @@ function update(self, dt)
   if (not self._in_climb) and in_climb_zone and not self._grapple_active then
     local my = input.move_y or 0
     if LadderClimb.can_enter_climb(self, input) then
-      self._in_climb = true
-      self._wall_jump_steering = nil
+      LadderClimb.start_climb(self)
       LadderClimb.climb_log(self, "climb_start ladder=%s center=(%.1f,%.1f) offset=%.1f h=%.1f move_y=%.2f pass_top=%s",
         tostring(self._climb_ladder_id),
         tonumber(self._climb_center_x) or 0,
@@ -1604,7 +1708,8 @@ function update(self, dt)
         LadderClimb.climb_log(self, "climb_exit_bounds pos_y=%.1f ladder_bottom=%.1f ladder_top=%.1f",
           tonumber(self.pos.y) or 0, tonumber(ladder_bottom) or 0, tonumber(ladder_top) or 0)
         LadderClimb.leave_climb_bounds(self)
-        in_climb = false
+        -- A ladder that continues this one takes the climb on in this frame (movement.lua hand_over).
+        in_climb = self._in_climb == true and not self._in_water
       end
     end
   end
@@ -1668,7 +1773,7 @@ function update(self, dt)
         print(string.format("[SWIM] ability gate changed to %s while in water", tostring(gate_now)))
       end
     end
-    local has_swim = swimming and self._swim_gate_ok == true
+    local has_swim = PlayerCombatActions.is_swimming(self)
     local swim_input
     if has_swim then
       swim_input = vmath.vector3(input.move_x or 0, input.move_y or 0, 0)
@@ -1695,11 +1800,15 @@ function update(self, dt)
     end
 
     local sj = SWIM_CFG
+    -- The surface rules measure a bone-feet hero's body (swim_state.lua set_body).
+    SwimState.set_body(self)
     local surface_jump = has_swim and sj.surface_jump_out ~= false and input.jump_down
-      and player_pos.y >= (self._water_surface_y or player_pos.y) - (sj.surface_jump_band or 24)
+      and SwimState.at_surface(player_pos.y, sj.surface_jump_band or 24)
     if surface_jump then SwimState.stop_dash() end
+    local warning_sfx = self._oxygen_enabled == true and sj.enabled ~= false and not surface_jump and play_sfx or nil
     local swim_velocity, event, swim_dx, swim_dy, event_elapsed, dash_sound =
-      SwimState.update(dt, player_pos, swim_input, oxygen_enabled, self._water_wading)
+      SwimState.update(dt, player_pos, swim_input, oxygen_enabled, self._water_wading,
+        warning_sfx, self._water_exit_grace_t ~= nil)
     swim_dash_sound = dash_sound
 
     if swim_velocity then
@@ -1739,10 +1848,7 @@ function update(self, dt)
       self._drown_tick_t = 0
     end
 
-    -- Update oxygen HUD if enabled
-    if oxygen_enabled then
-      SwimState.publish_oxygen_hud(SwimState.get_oxygen())
-    end
+    SwimState.publish_oxygen_hud(SwimState.get_oxygen(), oxygen_enabled)
 
     if surface_jump then
       self.vy = (self._jump_speed or 600) * (sj.surface_jump_boost or 1.0)
@@ -1801,10 +1907,10 @@ function update(self, dt)
   -- Jumping, swimming, or entering a climb can invalidate a grab during
   -- PSTATE.update. Re-check before driving the block for this frame.
   update_block_grab_latch(self, input)
-  apply_block_grab_motion(self, input)
+  apply_block_grab_motion(self, input, dt)
   -- Decrease animation lock
   -- Update parry system
-  local parry_update_result = ParrySystem.update(dt)
+  local parry_update_result = ParrySystem.update(dt, PlayerCombatActions.is_swimming(self))
   if parry_update_result == "parry_missed" then
     local parry_cfg = CombatConfig.get().parry or {}
     if parry_cfg.miss_sfx then
@@ -1917,9 +2023,9 @@ function update(self, dt)
     end
   end
   do
-    local bottom_out, surface_y, surface_group = LadderClimb.detect_climb_bottom_out(self, input, prev_pos)
+    local bottom_out, surface_y, surface_group, landing_y = LadderClimb.detect_climb_bottom_out(self, input, prev_pos)
     if bottom_out then
-      local landing_y = (surface_y or self.pos.y) + (self.collider_half_height or 60)
+      landing_y = landing_y or ((surface_y or self.pos.y) + (self.collider_half_height or 60))
       self._in_climb = false
       self._climb_top_pass_active = false
       climb_timers.extend_window(self, "_climb_reattach_lock_t", 0.2)
@@ -2051,15 +2157,15 @@ function update(self, dt)
   local wall_contact = (collision and collision.wall_contact) or 0
   if wall_contact ~= 0 and not self.grounded then
     PSTATE.set_wall_contact(self, wall_contact)
+    -- A wall caught in this pass turns the model in this frame, with its wall pose.
+    PlayerRuntimeAnimation.anim_face(self, self.facing or 1)
   else
     PSTATE.set_wall_contact(self, 0)
   end
   PSTATE.grapple_contacts(self, collision)
-  -- Detect land (air -> ground) after physics resolution
-  if (not ledge_completed_this_frame) and (not self._was_grounded) and self.grounded then
-    local land_state = had_wall_contact and "wall_land" or "land"
-    local land_lock = had_wall_contact and 0.18 or 0.12
-    PlayerRuntimeAnimation.anim_once_lock(self, land_state, land_lock, { allow_movement = true })
+  -- Sample presentation timing after collision. Ground impact above uses the raw edge.
+  if PlayerRuntimeAnimation.landing_due(self, dt, in_climb) and not ledge_completed_this_frame then
+    PlayerRuntimeAnimation.on_land(self, had_wall_contact)
     if FX and FX.on_land then pcall(FX.on_land, { pos = go.get_position() }) end
   end
   if ledge_completed_this_frame and PSTATE.clear_ledge_state then
@@ -2084,16 +2190,13 @@ function update(self, dt)
     snap_dead_to_ground(self, collision)
   end
   -- Animation: choose state based on ability/state machine
-  local state
+  local state, crouch_pose
   local abs = math.abs
   anim_vx = (self.vx or 0) - conveyor_vx
   anim_vy = (self.vy or 0) - conveyor_vy
   local vx, vy = anim_vx, anim_vy
   local moving_h = abs(vx) > 10
-  local crouching = self.grounded
-    and not self._in_water
-    and not self._in_climb
-    and (input.move_y or 0) <= -0.6
+  local crouching = PlayerHost.crouching(self, input)
   local push_dir = self._push_block_dir or 0
   local move_x = (input and input.move_x) or 0
   local block_grab_motion = self._block_grab_motion
@@ -2110,7 +2213,7 @@ function update(self, dt)
   elseif self._ledge_hanging then
     state = "hang"
   elseif self._in_water then
-    state = (moving_h or abs(vy) > 10) and "swim_move" or "swim_idle"
+    state = SwimState.clip_state(input)
   elseif self._in_climb and not self._in_water then
     local climb_input = (input and input.move_y) or 0
     if climb_input > 0.1 then
@@ -2144,8 +2247,10 @@ function update(self, dt)
       state = "pull_idle"
     elseif crouching then
       state = moving_h and "crouch_walk" or "crouch_idle"
+      crouch_pose = state
     elseif pushing_block then
-      state = moving_h and "push" or "pushpull_idle_state"
+      -- Pushing a block a wall holds still is still a push.
+      state = (moving_h or self._block_pushing) and "push" or "pushpull_idle_state"
     elseif moving_h then
       local walk_speed = (cfg and cfg.walk_speed) or self.walk_speed or 1200
       local run_speed = (cfg and cfg.run_speed) or self.run_speed or (walk_speed * 1.5)
@@ -2160,12 +2265,13 @@ function update(self, dt)
       state = "idle"
     end
   end
-  state = PlayerHost.anim_state(self, state) or state
+  -- A feature's clip named in a setting carries its own loop answer.
+  local replaced, state_loop, state_phase = PlayerHost.anim_state(self, state)
+  if replaced then state = replaced else state_loop, state_phase = nil, nil end
   -- Debug animation state
   -- Debug disabled
 
-  -- Movement animations and ability animations should ALWAYS be allowed, even during animation lock
-  -- The lock should only prevent special actions like attacking
+  -- General locks such as dash can allow this set of movement animations.
   local is_movement_anim = (state == "idle" or state == "walk" or state == "run" or state == "fall" or state == "jump"
     or state == "double_jump" or state == "air_dash" or state == "air_dash_right"
     or state == "slide" or state == "wall_cling" or state == "wall_slide" or state == "climb"
@@ -2174,9 +2280,7 @@ function update(self, dt)
     or state == "crouch_idle" or state == "crouch_walk"
     or state == "push" or state == "pushpull_idle_state" or state == "pull" or state == "pull_idle"
     or PlayerHost.is_movement_anim(state))
-  -- A general animation lock can allow or block movement via its own flag.
-  local general_lock_allows = (self._anim_lock_t or 0) <= 0
-    or (self._anim_lock_allow_movement ~= false and is_movement_anim)
+  local general_lock_allows = PlayerRuntimeAnimation.lock_allows(self, state, is_movement_anim)
   -- Sprite attacks play on the single base track (no overlay), so the movement
   -- state machine must not re-drive the base track while an attack is active or
   -- it overwrites the attack flipbook after one frame. Spine attacks live on
@@ -2187,11 +2291,13 @@ function update(self, dt)
 
 
   if can_set_anim then
-    PlayerRuntimeAnimation.anim_set(self, state, { locomotion_speed = anim_vx, locomotion_config = PS })
+    PlayerRuntimeAnimation.anim_set(self, state, { locomotion_speed = anim_vx, locomotion_config = PS,
+      loop = state_loop, phase = state_phase })
   else
     -- Debug disabled
   end
-  -- Track grounded transition (could be used for land one-shot if desired)
+  PlayerHost.crouch_pose(self, can_set_anim and not replaced and crouch_pose)
+  -- Keep the previous resolved ground sample for landing presentation.
   self._was_grounded = self.grounded and true or false
 
   -- Update minimap with player position
@@ -2241,6 +2347,7 @@ function update(self, dt)
     input.light_down, input.heavy_down, input.ranged_down = false, false, false
   end
 
+  PlayerCombatActions.filter_swim_attacks(self, input)
   PlayerCombatActions.process_melee_intents(self, input, interacted_this_frame, stunned)
 
   if input.parry_down and not stunned   then PlayerCombatActions.do_parry(self)   end
@@ -2267,6 +2374,8 @@ function update(self, dt)
 end
 
 function on_message(self, message_id, message, sender)
+  -- A bone collider's physics callback (bone_collider.script PHYSICS_RELAY_MSG), back under its own id.
+  if message_id == hash("bone_physics_relay") then message_id = message.relayed_id end
   if should_skip_proxied_direct_message(self, message_id, message) then
     return
   end
@@ -2278,6 +2387,9 @@ function on_message(self, message_id, message, sender)
   end
 
   if message_id == CONTACT_POINT_RESPONSE_MSG then
+    -- The animated boss hurtbox deals damage without separating the player.
+    if message and message.other_group == hash("enemy")
+      and require("mvtk.bosses.boss_hurtbox").is_hurtbox(message.other_id) then return end
     -- Spine-bone physics: when active, only accept relayed contacts from
     -- bone-collider siblings (they inject `source_part`). The legacy `#co`
     -- collider is disabled but be defensive in case any contact still fires.
@@ -2342,6 +2454,9 @@ function on_message(self, message_id, message, sender)
     local collision_cfg = PS.collision_response or {}
     local allowed_groups = self._collision_allowed_groups or DEFAULT_COLLISION_GROUPS
     if og and not allowed_groups[og] then
+      -- Bone physics meets terrain by raycast (BonePhysics.resolve); its relayed terrain contacts are for
+      -- the bone colliders, not this safety net.
+      if self._spine_physics_active then return end
       -- Ceiling safety net: raycast resolution can miss when the head is
       -- already overlapping. A strong downward terrain normal is unambiguous.
       local ceiling_correction = PlayerCeilingContact.evaluate(message, collision_cfg, self, CEILING_CONTACT_DEPS)
@@ -2391,22 +2506,44 @@ function on_message(self, message_id, message, sender)
       local abs_ny = math.abs(ny)
       local is_primarily_horizontal = abs_nx > angle_threshold and abs_nx > abs_ny
       local is_primarily_vertical = abs_ny > angle_threshold and abs_ny > abs_nx
+      -- Bone physics: the feet and head probes swing with the run cycle, so a sideways push from them moves
+      -- the hero back and forth against a wall. Only the body box blocks sideways (as the sprite hero's one box).
+      if is_primarily_horizontal and self._spine_physics_active and message.source_part ~= "body" then
+        return
+      end
 
       if is_primarily_horizontal or is_primarily_vertical then
         -- IMPORTANT:
         -- Vertical contacts (ground/ceiling) are already resolved by BonePhysics.resolve() via raycasts.
         -- Doing extra position correction here can cause visible y-jitter when the collider is slightly
         -- overlapping the ground and gets pushed out every physics step.
-        local allow_position_correction = is_primarily_horizontal
+        -- A block the player holds without pushing it follows him (BlockGrabContact.pull_step), so it
+        -- does not shove him either: when he stopped against a wall while pulling, its last step into
+        -- him pushed him into that wall, and once his centre was past its face he walked through it.
+        local grab = self._block_grab
+        -- The block he drives moves him neither way: his push step keeps him on its face.
+        local driven = is_primarily_horizontal and not BlockGrabContact.corrects(self, message.other_id)
+        local allow_position_correction = is_primarily_horizontal and not driven
+          and not (grab and message.other_id == grab.block_id and self._block_grab_motion ~= "push")
+
+        -- A relayed contact measures a bone collider's box where the root was when the box was placed
+        -- (bone_collider.script root_x_at_place); count the root's move since, unless it is wider than the
+        -- hero (a teleport), and leave the box overlapping by the threshold so the next frame reports it.
+        local lag, margin = 0, safety_margin
+        if message.root_x_at_place then
+          local moved = ((self.pos.x - (self._contact_fix_x or 0)) - message.root_x_at_place) * -nx
+          if math.abs(moved) <= 2 * (self.collider_half_width or 30) then lag = math.max(0, moved) end
+          margin = -penetration_threshold
+        end
 
         -- Only do position correction for significant penetrations on WALL-like contacts.
-        if allow_position_correction and distance > penetration_threshold then
+        if allow_position_correction and distance + lag > penetration_threshold then
           -- Every contact reports the full overlap, and a sealed door is a stack of
           -- blockers, so move only what this frame's earlier contacts have not
           -- (Defold manual, Resolving collisions). Otherwise the player is thrown off
           -- the wall, walks back in and shakes for as long as the key is held.
           local applied = self._contact_fix_x or 0
-          local correction = distance + safety_margin - applied * nx
+          local correction = distance + lag + margin - applied * nx
           if correction > 0 then
             -- Treat this handler as a "wall solver": correct horizontally only.
             -- (Vertical correction is handled by BonePhysics.resolve() to avoid ground jitter.)
@@ -2439,24 +2576,14 @@ function on_message(self, message_id, message, sender)
             )
           end
         end
-        -- Forward a push hint to world objects (e.g. pushable blocks) before velocity is cancelled.
-        -- The object decides whether to react.
-        if dot < 0 and is_primarily_horizontal and message.other_id then
-          local is_pushable_block = probe_pushable_block(self, message.other_id)
-          if is_pushable_block then
-            self._push_block_t = math.max(self._push_block_t or 0, 0.12)
-            self._push_block_dir = (-nx >= 0) and 1 or -1
-            if block_grab_enabled(self) then
-              self._push_block_id = message.other_id
-            end
-            msg.post(message.other_id, PUSH_CONTACT_MSG, {
-              direction_x = -nx,
-              amount = -dot,
-              from = msg.url(),
-            })
-          end
+        -- Walking into a pushable block: it counts as touched. His update pushes it (BlockGrabContact.free_push).
+        if dot < 0 and is_primarily_horizontal and message.other_id
+          and probe_pushable_block(self, message.other_id) then
+          BlockGrabContact.push_contact(self, message.other_id, -nx)
         end
-        if dot < 0 then
+        -- His speed into the block he drives is its push speed: stopped here, his next step restarted from a
+        -- standstill (the sprite hero pushed at 630 px/s where the block's speed is 700).
+        if dot < 0 and not driven then
           self.vx = (self.vx or 0) - dot * nx
           if ny ~= 0 then self._jump_cut_pending = nil end
           self.vy = (self.vy or 0) - dot * ny
@@ -2506,6 +2633,7 @@ function on_message(self, message_id, message, sender)
     end
     return
   elseif message_id == PlayerRuntimeAnimation.MSG_ANIM_MISSING then
+    PlayerRuntimeAnimation.on_animation_missing(self, message)
     local requested = message and (message.requested_state or message.state)
     local missing_ledge_anim = requested == "hang"
       or requested == "ledge_grab_climb"
@@ -2554,9 +2682,12 @@ function on_message(self, message_id, message, sender)
       return
     end
     local incoming = DamagePayload.normalize(message, sender)
-    local amt, immune = DamageCalc.apply(incoming.amount, incoming.damage_type or incoming.dtype, { target = "player", lethal = incoming.lethal == true })
+    local amt, immune, _, player_factor = DamageCalc.apply(incoming.amount, incoming.damage_type or incoming.dtype, { target = "player", lethal = incoming.lethal == true })
     incoming.amount = amt
     incoming.damage = amt
+    if incoming.reflect_base_damage ~= nil then
+      incoming.reflect_amount = incoming.reflect_base_damage * player_factor
+    end
     -- Parry check: attempt to parry incoming attack
     local parry_result = nil
     if not is_damage_over_time and incoming.parryable and (not CombatConfig.feature_enabled or CombatConfig.feature_enabled("parry", true)) then
@@ -2971,6 +3102,7 @@ function on_message(self, message_id, message, sender)
     local timers = require "mvtk.player.timers"
     timers.clear_window(self, "_one_way_ground_bypass_t")
     timers.clear_window(self, "_platform_drop_t")
+    self._platform_drop_only = nil
     self.bypass_ceiling_frames = 0
     self.grounded = false
     if PSTATE and PSTATE.set_grounded then
@@ -2999,7 +3131,7 @@ function on_message(self, message_id, message, sender)
       ctx.last_ground_y = nil
       ctx.last_ground_normal = nil
       ctx.stable_ground_y = nil
-      ctx.missed_ground_frames = 0
+      ctx.missed_ground_time = 0
     end
     if message and message.facing ~= nil then
       self.facing = PlayerRuntimeAnimation.normalize_facing(message.facing)
@@ -3074,5 +3206,5 @@ RoomArrival.set_dispatch(on_message)
 -- Update the rope after movement and contact corrections, so both its ends
 -- follow the final player position and the fixed ceiling attachment.
 function late_update(self, dt)
-  PSTATE.draw_grapple_rope(self)
+  PSTATE.draw_grapple_rope(self, dt)
 end

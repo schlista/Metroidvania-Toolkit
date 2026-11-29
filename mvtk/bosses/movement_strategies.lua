@@ -190,7 +190,8 @@ function M.strategies.jump_attack(boss, ctx, dt)
             local dir = dx < 0 and -1 or 1
             local target_x = leashed_x(ctx, player_pos.x - dir * math.min(stop, math.abs(dx)))
             if (target_x - boss_pos.x) * dir > 0 then
-                local height = ctx.jump_height > 0 and ctx.jump_height or math.max(0, tonumber(Defaults.jump_height) or 96)
+                local height = ctx.jump_height > 0 and ctx.jump_height or math.max(0,
+                    tonumber((boss.config or {}).jump_height or Defaults.jump_height) or 96)
                 local vx, vy = jump_speed * dir, math.sqrt(2 * Locomotion.gravity() * height)
                 local landing = Locomotion.plan_jump(boss, boss_pos, target_x, vx, vy)
                 if landing and Locomotion.jump(boss, vx, vy) then
@@ -228,7 +229,8 @@ end
 local function blink_target(boss, ctx, name, pos, player, body)
     local rect = boss._confine_rect or Confinement.resolve_rect(boss.config)
     local hw, hh, feet = Confinement.half_extents(boss.config, boss)
-    local target = Confinement.anchor(rect, name, pos, player, hw, hh, feet)
+    local target = Confinement.anchor(rect, name, pos, player, hw, hh, feet, nil,
+        (boss.config or {}).behind_player_distance)
     if not target then return end
     local body_x = body and body.x or player and player.x
     local separation = boss._body.half_width + (body and body.half_w or 0)

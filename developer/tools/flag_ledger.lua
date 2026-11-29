@@ -3,6 +3,8 @@ local BossIdentity = require "mvtk.bosses.boss_identity"
 local GrantSpec = require "mvtk.game.grant_spec"
 local Properties = require "mvtk.tiled.property_flattener"
 local PresenceCondition = require "mvtk.world.presence_condition"
+local TradeBake = require "hooks.core.bakes.trade_station_bake"
+local Vendor = require "mvtk.economy.vendor"
 local M = {}
 M.FIELDS = {
     clear_flag="effective",
@@ -13,7 +15,7 @@ M.FIELDS = {
     unlock_flag="writer", destroy_flag="writer", once_flag="both", set_flag_on="both",
     reward_unlock_flag="effective", defeat_flag="effective",
     -- World-state conditions (G8-09): every flag the text names is read there.
-    appear_when="condition", remove_when="condition",
+    appear_when="condition", remove_when="condition", reveal_when="condition",
 }
 -- Every source row owns its runtime setter(s); the source census tests tie
 -- literal and variable-key calls to these rows rather than guessing from names.
@@ -22,6 +24,7 @@ M.CONFIG_SOURCES = {
     quests="start.flag and step requires_flag/complete_when.flag readers; step.set_flag writers; rewards through configs.grants",
     goals="done_when flags, counts and any (recursive) readers; goal_announced_, goal_finished_, goal_revealed_ and goal_hint_paid_ mirrors",
     countdowns="countdowns.*.start_when condition readers; finish_flag writers (blank: countdown_cleared_<id>); rewards through configs.grants",
+    world_colors="channels.*.levels define the color_<id> and color_<id>_<n> mirrors",
     achievements="achievements.*.trigger.flag readers; reward grant-text writers through configs.grants",
     extras="jukebox.tracks.*.unlock.flag and gallery.entries.*.unlock.flag readers (type flag); Extras never writes flags",
     leveling="enabled milestones.*.set_flag writers",
@@ -31,7 +34,7 @@ M.CONFIG_SOURCES = {
     bosses="placed preset on_defeat.unlock_flag, after authored overrides",
     tutorials="popups.*.trigger_flag is read and written",
     secrets="visible policy: reveal_flag, wall_id hash, or secret_<entry key>",
-    grants="flag:<name>, fast_travel:<id>, set_flags and grant_once:<key>",
+    grants="flag:<name>, fast_travel:<id>, color:<id>[:<levels>], set_flags and grant_once:<key>",
     map_icons="item_tracking.require_flag and kinds.*.rule flag:<name> readers",
     biomes="region_seen_<region> first-visit mirrors for every biomes.lua entry",
 }
@@ -41,6 +44,7 @@ M.SYSTEM_WRITERS = {
     quest_started="quest_started_", quest_completed="quest_completed_", quest_turned_in="quest_turned_in_", quest_failed="quest_failed_",
     goal_announced="goal_announced_", goal_finished="goal_finished_", goal_revealed="goal_revealed_", goal_hint_paid="goal_hint_paid_",
     countdown_active="countdown_<id>_active", countdown_best="countdown_best_", countdown_cleared="countdown_cleared_",
+    color_orb_taken="color_orb_taken_",
     region_seen="region_seen_", room_title_seen="room_title_seen_",
     altar_used="altar_used:",
     npc_greeted="npc_greeted:",
@@ -50,6 +54,7 @@ M.SYSTEM_WRITERS = {
     enemy_defeat="enemy_defeated_",
     carry_placed="carry_placed_",
     cutscene_opening="cutscene_seen_opening", cutscene_boss="cutscene_seen_boss_",
+    boss_intro="boss_intro_seen_",
     dev_tools="developer-entered flag name, inside the save sandbox only",
     ability="ability ids", boss="boss_defeated_", fast_travel="fast_travel_",
     collectible="collected_", relic="collected_relic_", relic_data="relic_data_",
@@ -129,18 +134,36 @@ function M.check(index, configs, lint)
         add(M.SYSTEM_WRITERS[key], "writer", {file="mvtk/player/assist.lua", property=key}, true)
     end
     local function system(prefix, key, location) if id(key) then add(prefix..key,"both",location,true) end end
-    local function grant(value, location, opts)
+    local colors = configs.world_colors or {}
+    local color_env = {world_colors = colors}
+    local color_supply, shops_used, countdown_zones = {}, {}, {}
+    local function color_writers(key, channel, location)
+        local prefix = "color_" .. key
+        add(prefix, "writer", location, true)
+        for n = 1, #channel.levels do add(prefix .. "_" .. n, "writer", location, true) end
+    end
+    local function grant(value, location, opts, uses)
         local entries=GrantSpec.parse(value)
+        local unlimited_channels = colors.enabled == true and uses == math.huge and {}
         for _,entry in ipairs(entries) do
             if entry.kind=="flag" then add(entry.id,"writer",location)
-            elseif entry.kind=="fast_travel" then system("fast_travel_",entry.id,location) end
+            elseif entry.kind=="fast_travel" then system("fast_travel_",entry.id,location)
+            elseif entry.kind=="color" and colors.enabled==true and not GrantSpec.KINDS.color.validate(entry,color_env) then
+                -- Saved levels and earlier grants can contribute to any threshold.
+                local channel = colors.channels[entry.channel]
+                color_writers(entry.channel, channel, location)
+                if uses and uses > 0 and (not unlimited_channels or not unlimited_channels[entry.channel]) then
+                    -- An unlimited offer can supply the whole channel.
+                    local levels = uses == math.huge and #channel.levels or entry.levels * uses
+                    color_supply[entry.channel] = (color_supply[entry.channel] or 0) + levels
+                    if unlimited_channels then unlimited_channels[entry.channel] = true end
+                end
+            end
         end
         opts=opts or {}
         for key in pairs(opts.set_flags or {}) do add(key,"writer",location) end
         system("grant_once:",opts.once_key,location)
     end
-    -- Custom grant owners can supply the same grammar/options used at runtime.
-    for _,row in ipairs(configs.grants or {}) do grant(row.give,row.location,row) end
     for catalog_id,catalog in pairs((configs.shops or {}).catalogs or {}) do
         for _,entry in ipairs(catalog.entries or {}) do
             local path="catalogs."..catalog_id..".entries."..entry.id
@@ -218,6 +241,13 @@ function M.check(index, configs, lint)
             end
         end
     end
+    -- Save restoration can write these mirrors even when colour gain is off.
+    for key, channel in pairs(type(colors.channels) == "table" and colors.channels or {}) do
+        if type(key) == "string" and type(channel) == "table" and type(channel.levels) == "table" then
+            local location = config_location("world_colors.lua", "channels." .. key .. ".levels")
+            color_writers(key, channel, location)
+        end
+    end
     -- Title cards (mvtk/ui/region_titles.lua): one first-visit mirror per region,
     -- and one per room whose map properties ask for a landmark card.
     for key in pairs(type(configs.biomes)=="table" and configs.biomes or {}) do
@@ -264,8 +294,21 @@ function M.check(index, configs, lint)
     for _,o in ipairs(index.objects or {}) do
         local p=o.properties or {}
         if o.visible~=false and o.top_level~=false then
+            local included = not configs.published_rooms or configs.published_rooms[o.room]
+            if colors.enabled == true and included then
+                local catalog = o.type == "npc" and Vendor.catalog(p, (configs.npc_types or {})[trimmed(p.npc_type)])
+                    or TradeBake.catalog_id(o.type, p)
+                if catalog and catalog ~= "" then shops_used[catalog] = true end
+                if o.type == "countdown_zone" and trimmed(p.countdown_id) then
+                    local key = trimmed(p.countdown_id)
+                    local role = trimmed(p.role) or "start"
+                    countdown_zones[key] = countdown_zones[key] or {}
+                    countdown_zones[key][role] = true
+                end
+            end
             for field,mode in pairs(M.FIELDS) do
-                if mode~="ignore" and (mode~="effective" or p[field]=="none") then
+                if mode~="ignore" and (mode~="effective" or p[field]=="none")
+                    and (field~="reveal_when" or o.type=="color_orb") then
                     local value=p[field]
                     if o.type=="cutscene" then value=cutscene_optional(value)
                     elseif o.type=="dialogue_trigger" and value=="none" then value=nil end
@@ -322,10 +365,10 @@ function M.check(index, configs, lint)
                 sys("trial_rank_",key)
                 sys("trial_best_",key)
                 grant(p.trial_reward,{file=o.file,room=o.room,layer=o.layer,object_id=o.object_id,property="trial_reward"},
-                    {once_key="trial:"..key})
+                    {once_key="trial:"..key},included and 1)
             elseif o.type=="offering_altar" then
                 local reward_loc={file=o.file,room=o.room,layer=o.layer,object_id=o.object_id,property="reward"}
-                grant(p.reward,reward_loc)
+                grant(p.reward,reward_loc,nil,included and 1)
                 -- Match the bake: preserve a nonblank id verbatim; none is optional.
                 local altar_id=type(p.altar_id)=="string" and p.altar_id or ""
                 local optional=altar_id:match("^%s*(.-)%s*$")
@@ -338,11 +381,12 @@ function M.check(index, configs, lint)
                 if p.champion == true and trimmed(p.champion_reward) then
                     local reward_loc={file=o.file,room=o.room,layer=o.layer,object_id=o.object_id,property="champion_reward"}
                     local key=require("mvtk.enemies.enemy_respawn_policy").persist_key(p.defeat_flag,o.instance_id)
-                    grant(p.champion_reward,reward_loc,{once_key="champion:"..key})
+                    grant(p.champion_reward,reward_loc,{once_key="champion:"..key},included and 1)
                 end
             elseif o.type=="boss" then
                 local preset=(configs.bosses or {})[trimmed(p.boss_preset) or trimmed(p.boss_type)] or {}
                 sys("boss_defeated_",BossIdentity.placed(p,o.instance_id))
+                sys(M.SYSTEM_WRITERS.boss_intro,BossIdentity.placed(p,o.instance_id))
                 if cutscene_optional(p.defeat_cutscene) then sys("cutscene_seen_boss_",BossIdentity.placed(p,o.instance_id)) end
                 local flag=M.effective_boss_flag(p,preset)
                 loc.property=trimmed(p.reward_unlock_flag) and "reward_unlock_flag" or trimmed(p.defeat_flag) and "defeat_flag" or "on_defeat.unlock_flag"
@@ -401,6 +445,18 @@ function M.check(index, configs, lint)
             end
         end
     end
+    -- Keep flag discovery for every authored grant. Colour supply only uses
+    -- enabled owners and catalog/countdown entries with a route into play.
+    for _, row in ipairs(configs.grants or {}) do
+        local uses = row.color_uses
+        if row.catalog and not shops_used[row.catalog] then
+            uses = 0
+        elseif row.countdown then
+            local zones = countdown_zones[row.countdown] or {}
+            uses = zones.finish and (zones.start or row.auto_start) and 1 or 0
+        end
+        grant(row.give, row.location, row, uses == nil and 1 or uses)
+    end
     -- World-state tile layers (G8-10): the object walk skips tile layers, so
     -- read each accepted layer's condition from the normalized map. A layer
     -- Prepare & Check rejects stays in the room tilemap and reads nothing.
@@ -455,7 +511,7 @@ function M.check(index, configs, lint)
             if type(boss)=="string" then add("boss_defeated_"..boss,"reader",loc("requires.bosses")) end
         end
         add(ending.reward_flag,"writer",loc("reward_flag"))
-        grant(ending.reward or "",loc("reward"),{once_key="ending:"..tostring(ending.id)})
+        grant(ending.reward or "",loc("reward"),{once_key="ending:"..tostring(ending.id)},1)
     end
     for key,popup in pairs((configs.tutorials or {}).popups or {}) do
         add(popup.trigger_flag,"both",config_location("tutorial_popups.lua","popups."..key..".trigger_flag"))
@@ -501,6 +557,6 @@ function M.check(index, configs, lint)
         local function key(d) return table.concat({d.file or "",d.room or "",tostring(d.object_id or ""),d.property or "",d.code,d.message},"\t") end
         return key(a)<key(b)
     end)
-    return ds
+    return ds, color_supply
 end
 return M

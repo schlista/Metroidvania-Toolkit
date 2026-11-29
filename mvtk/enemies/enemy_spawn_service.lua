@@ -41,11 +41,13 @@ function M.spawn(spec)
     end
     if invalid then warn(owner, kind, "overrides", "ignored non-scalar overrides") end
     local archetype = type(spec.archetype) == "string" and spec.archetype or nil
+    local contact_damage = tonumber(payload.contact_damage)
     local EnemyManager = require "mvtk.enemies.enemy_manager"
     local spawn_id = EnemyManager.spawn_enemy(archetype or kind, spec.position, {
         room_id = room, max_enemies_per_room = spec.max_enemies_per_room,
         health_multiplier = payload.health_mult, damage_multiplier = payload.damage_mult,
         contact_damage_multiplier = payload.damage_mult,
+        contact_damage = contact_damage and contact_damage >= 0 and contact_damage or nil,
     })
     if not spawn_id then
         warn(owner, kind, "rejected", "unknown type or room cap reached; nothing spawned")
@@ -131,9 +133,18 @@ end
 
 local function despawn(matches, reason)
     local owners = {}
+    local descendants = {}
     for spawn_id, record in pairs(records) do
         if matches(record) then
-            if go.exists(record.id) then go.delete(record.id, true) end
+            local exists = go.exists(record.id)
+            if reason == "held" then
+                local url = msg.url(nil, record.id, nil)
+                local shots = require("mvtk.core.spawn_budget").retire_projectiles(url)
+                if #shots > 0 then go.delete(shots) end
+                if exists then require("mvtk.world.presence_hold").retire(url) end
+                descendants[#descendants + 1] = M.OWNER_PREFIXES.summoner .. spawn_id
+            end
+            if exists then go.delete(record.id, true) end
             -- Resolve per record: game restart can replace the manager binding.
             local EnemyManager = require "mvtk.enemies.enemy_manager"
             EnemyManager.unregister_enemy_instance(spawn_id)
@@ -142,6 +153,7 @@ local function despawn(matches, reason)
             records[spawn_id] = nil
         end
     end
+    for _, owner in ipairs(descendants) do M.despawn_owner(owner, reason) end
     for owner in pairs(owners) do
         if #M.list(owner) == 0 then warnings[owner] = nil end
     end

@@ -109,23 +109,26 @@ function M.get_interaction()
     return _Interaction
 end
 
-function M.register_interaction(label, range, priority, url, reports_result)
+-- `tags` (optional) marks the entry for the interaction manager, e.g. { carry_target = true } for a place that
+-- takes what the player carries.
+function M.register_interaction(label, range, priority, url, reports_result, tags)
     local mgr = M.get_interaction()
     if not (mgr and mgr.register) then return false end
     mgr.register(url or msg.url(), {
         reports_result = reports_result == true,
         label = label,
         range = tonumber(range) or 96,
-        priority = priority or 4,
+        priority = priority or Util.require_config("developer.config.interaction").default_priority,
         position_fn = function(position_url)
             return go.get_world_position(position_url)
         end,
+        tags = tags,
     })
     return true
 end
 
-function M.update_interaction_label(label, url)
-    return M.update_interaction({ label = label }, url)
+function M.update_interaction_label(label, url, priority_if_missing)
+    return M.update_interaction({ label = label, priority_if_missing = priority_if_missing }, url)
 end
 
 function M.update_interaction(props, url)

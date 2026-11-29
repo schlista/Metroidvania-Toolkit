@@ -66,13 +66,16 @@ function M.roll(chance, random, state)
     return pool[random(#pool)]
 end
 
-function M.on_enemy_defeat(self, position)
-    if self._summon_owner then return 0 end
+function M.on_enemy_defeat(self, position, defeat_flag)
+    -- A minion carries its summoner's key as _spawn_owner. Every enemy has its own
+    -- _summon_owner (the key of the minions it may summon), so that marks no minion.
+    if self._spawn_owner then return 0 end
     local kind = M.roll((self.enemy_type_config or {}).random_drop_chance)
     if not kind then return 0 end
     local prefix = RewardDrops.enemy_drop_id(self) .. "_"
     local types = require "developer.config.collectible_types"
-    return RewardDrops.spawn(RewardDrops.plan({{type=kind, amount=1}}, types, prefix), position)
+    return RewardDrops.spawn(RewardDrops.plan({{type=kind, amount=1}}, types, prefix), position,
+        {config = {restart_drop = true, from_enemy_drop = true, enemy_defeat_flag = defeat_flag}})
 end
 
 function M.collect_upgrade(config)

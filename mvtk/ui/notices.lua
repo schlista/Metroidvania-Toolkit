@@ -35,8 +35,8 @@ function M.render(notice, display, short)
     local render = require("mvtk.ui.menu_text").render
     local title, body = render(notice.title or "", display), render(notice.text or "", display)
     if short then title, body = title:gsub("[\r\n]", " "), body:gsub("[\r\n]", " ") end
-    return M.trim(title, short and 40 or 120, short and nil or 384),
-        M.trim(body, short and 48 or 240, short and nil or 768)
+    local trimmed_title = M.trim(title, short and 40 or 120, short and nil or 384)
+    return trimmed_title, M.trim(body, short and 48 or 240, short and nil or 768), trimmed_title ~= title
 end
 
 function M.toast_text(notice, display)
@@ -46,10 +46,13 @@ end
 
 function M.post(notice)
     notice = notice or {}
-    -- Only metadata is capped here. Source text travels by reference below.
+    local sound_on_toast = notice.sound_on_toast == true
+    local sound = notice.sound
+    -- An opted-in cue is a sound-bank key. Keep it exact as it travels by reference.
+    if not sound_on_toast or type(sound) ~= "string" then sound = M.trim(sound, 64, 64) end
     local n = { title = notice.title or "", text = notice.text or "",
         kind = M.trim(notice.kind, 32, 32), key = M.trim(notice.key, 64, 64),
-        sound = M.trim(notice.sound, 64, 64) }
+        sound = sound, sound_on_toast = sound_on_toast or nil }
     if type(notice.icon) == "table" then
         n.icon = { texture = M.trim(notice.icon.texture, 32, 32), anim = M.trim(notice.icon.anim, 64, 64) }
     end
@@ -59,6 +62,9 @@ function M.post(notice)
     pending[serial], pending[serial - 128] = n, nil
     if entry.enabled == false or entry.visible == false then
         -- Toast's 800-pixel label does not wrap. Keep each fallback line short.
+        if n.sound_on_toast and n.sound ~= "" then
+            require("mvtk.audio.audio").sfx(n.sound, {cooldown = 0})
+        end
         return Util.safe_post("main:/toast_gui#toast", "toast", { notice_ref = serial })
     end
     return Bus.post("notices", { notice_ref = serial })

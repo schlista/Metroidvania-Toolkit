@@ -6,6 +6,7 @@ local SafeRequire = require "mvtk.core.safe_require"
 local PlayerScale = require "mvtk.player.player_scale"
 local Number = require "mvtk.editor.settings_number"
 local CurrencyFormat = require "mvtk.core.currency_format"
+local FrameRateLimit = require "mvtk.core.frame_rate_limit"
 
 local M = {}
 
@@ -96,6 +97,10 @@ M.accessibility = {
 }
 M.enemy_defaults = {
     name="Enemy Defaults", file="config/enemy_defaults.lua", allow_unknown=true,
+    optional={
+        world_scale={type="number", range={0,8}},
+        world_scale_reference_tile={type="number", range={1,4096}},
+    },
     required={champion={type="table", fields={
         health_mult={type="number", range={0.001,1000}},
         damage_mult={type="number", range={0.001,1000}},
@@ -435,6 +440,7 @@ M.game_completion={
         end
         if type(config.credits_per_page)~="number" or config.credits_per_page<1 or config.credits_per_page>8 or config.credits_per_page%1~=0 then errors[#errors+1]="credits_per_page must be an integer from 1 to 8" end
         if type(config.text_scale)~="number" or config.text_scale<=0 or config.text_scale>2 then errors[#errors+1]="text_scale must be above zero and at most 2" end
+        local warnings={}
         local Endings=require "mvtk.game.endings"
         for _,err in ipairs(Endings.schema_errors(config)) do errors[#errors+1]=err end
         -- Startup also calls this schema: use bundled catalogs, never fresh I/O.
@@ -444,15 +450,18 @@ M.game_completion={
                 abilities=require "developer.config.abilities",upgrades=require "developer.config.upgrades",
                 weapons=require "developer.config.weapons",charms=require "developer.config.charms",
                 collectible_types=require "developer.config.collectible_types",key_ids=require "mvtk.core.key_ids",
-                world_census=require "developer.config.world_census_generated",leveling=require "developer.config.leveling"})
+                world_census=require "developer.config.world_census_generated",leveling=require "developer.config.leveling",
+                world_colors=require "developer.config.world_colors"})
                 env.once_key="ending:"..tostring(ending.id)
                 local _,ds=require("mvtk.game.grant_spec").validate(ending.reward,env)
                 for _,d in ipairs(ds) do
-                    if d.severity=="error" then errors[#errors+1]="Ending '"..tostring(ending.id).."': "..d.message end
+                    local message="Ending '"..tostring(ending.id).."': "..d.message
+                    if d.severity=="error" then errors[#errors+1]=message
+                    elseif d.code=="grant_color_off" then warnings[#warnings+1]=message end
                 end
             end
         end
-        return errors,{}
+        return errors,warnings
     end,
 }
 
@@ -500,7 +509,7 @@ M.creator_settings = {
 }
 
 -- Game Settings baselines use the same field contract as their editor tabs.
-for _,section in ipairs({"player_art","movement_test","healing","lighting","combat_music","fragments","shops","run_stats","leveling","achievements","quests","goals","bestiary","powerups","weapons","charms","crafting","completion_tracking","trial_settings","countdowns","new_game_plus","extras","npc_settings"}) do
+for _,section in ipairs({"player_art","movement_test","healing","lighting","combat_music","fragments","shops","run_stats","leveling","achievements","quests","goals","bestiary","powerups","weapons","charms","crafting","completion_tracking","trial_settings","countdowns","new_game_plus","extras","npc_settings","world_colors"}) do
   local section_name=section
   M[section_name]={name=section_name,file="config/"..section_name..".lua",allow_unknown=true,
     custom_validate=function(config)
@@ -509,7 +518,7 @@ for _,section in ipairs({"player_art","movement_test","healing","lighting","comb
       for key,spec in pairs(Model.fields) do
         if spec.path:sub(1,#section_name+1)==section_name.."." then
           values[key]=Model.get({[section_name]=config},spec.path)
-          if values[key]==nil then return {"Missing "..spec.path},{} end
+          if values[key]==nil and not spec.optional_baseline then return {"Missing "..spec.path},{} end
         end
       end
       local ok,err=pcall(Model.from_controls,values)
@@ -551,10 +560,14 @@ do
         end
       end
     end
-    local carry = {level=true,equipment=true,currency=true,items=true,abilities=true,upgrades=true,bestiary=true,cutscenes_seen=true}
+    local carry = {level=true,equipment=true,currency=true,items=true,abilities=true,upgrades=true,bestiary=true,cutscenes_seen=true,colors=true}
     if type(config.carry) ~= "table" then bad("carry must be a table")
     else
-      for k in pairs(carry) do if type(config.carry[k]) ~= "boolean" then bad("carry." .. k .. " must be boolean") end end
+      for k in pairs(carry) do
+        local value = config.carry[k]
+        -- Older creator configs omit the new switch and reset colours.
+        if (k ~= "colors" or value ~= nil) and type(value) ~= "boolean" then bad("carry." .. k .. " must be boolean") end
+      end
       for k in pairs(config.carry) do if not carry[k] then bad("unknown carry rule " .. tostring(k)) end end
     end
     return errors, warnings
@@ -718,7 +731,7 @@ do
     show_in_journal={type="boolean"},show_on_ending={type="boolean"},categories={type="table"}}
   M.completion_tracking.custom_validate=function(config)
     local errors,warnings=baseline(config)
-    local known={upgrades=true,bosses=true,map=true,secrets=true,chests=true,collection=true,quests=true,bestiary=true,guardians=true,trials=true}
+    local known={upgrades=true,bosses=true,map=true,secrets=true,chests=true,collection=true,quests=true,bestiary=true,guardians=true,trials=true,colors=true}
     local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
     local function bad(id,why) errors[#errors+1]="completion_tracking.lua category '"..tostring(id).."': "..why end
     if config.rounding~="floor" and config.rounding~="round" then errors[#errors+1]="rounding must be floor or round" end
@@ -832,6 +845,7 @@ do
     local errors, warnings = baseline(config)
     local Spec = require "mvtk.game.grant_spec"
     local env = Spec.authoring_env({weapons=require "developer.config.weapons",charms=require "developer.config.charms",
+      world_colors=require "developer.config.world_colors",
       items=require "developer.config.items",collectible_types=require "developer.config.collectible_types",key_ids=require "mvtk.core.key_ids"})
     for _, err in ipairs(Spec.validate_crafting(config,env)) do errors[#errors+1] = err end
     return errors, warnings
@@ -912,6 +926,95 @@ do
   end
 end
 
+local world_colors_baseline = M.world_colors.custom_validate
+M.world_colors = {
+  name = "Colour restoration", file = "config/world_colors.lua", allow_unknown = false,
+  required = {
+    enabled = {type = "boolean"}, base_saturation = {type = "number"},
+    transition_time = {type = "number"}, channels = {type = "table"},
+    danger_shapes_keep_color = {type = "boolean"},
+  },
+  custom_validate = function(config)
+    local errors = world_colors_baseline(config)
+    local function bad(path, reason) errors[#errors + 1] = "world_colors.lua: " .. path .. " " .. reason end
+    local function number(path, value, minimum, maximum, integer)
+      if type(value) == "number" and value >= minimum and value <= maximum
+        and (not integer or value % 1 == 0) then return true end
+      bad(path, (integer and "must be an integer from " or "must be a number from ") .. minimum .. " to " .. maximum)
+      return false
+    end
+    local base = config.base_saturation
+    if type(base) ~= "number" or not (base >= 0 and base <= 1) then base = 0 end
+
+    local slots, count = {}, 0
+    local fields = {slot=true, name=true, hue=true, band=true, softness=true, levels=true, swatch=true, sound=true}
+    local sounds = (require("developer.config.sound_bank").sfx or {})
+    local components = {r=true, g=true, b=true}
+    for id, channel in pairs(type(config.channels) == "table" and config.channels or {}) do
+      count = count + 1
+      local path = "channels." .. tostring(id)
+      if type(id) ~= "string" or id == "orb" or not id:match("^[a-z][a-z_]*$")
+        or id:sub(-1) == "_" or id:find("__", 1, true) then
+        bad(path, "needs lowercase words separated by single underscores. The id orb is reserved.")
+      end
+      if type(channel) ~= "table" then
+        bad(path, "must be a channel table")
+      else
+        for field in pairs(channel) do
+          if not fields[field] then bad(path .. "." .. tostring(field), "is not a channel field") end
+        end
+        if type(channel.name) ~= "string" or not channel.name:match("%S") then
+          bad(path .. ".name", "must be nonempty text")
+        end
+        if channel.sound ~= nil and (type(channel.sound) ~= "string"
+          or (channel.sound:match("%S") and not sounds[channel.sound])) then
+          bad(path .. ".sound", "must be blank or name a sound_bank sfx")
+        end
+        local slot = channel.slot
+        if number(path .. ".slot", slot, 1, 6, true) then
+          if slots[slot] then bad(path .. ".slot", "must be unique") end
+          slots[slot] = true
+        end
+        number(path .. ".hue", channel.hue, 0, 360)
+        number(path .. ".band", channel.band, 1, 360)
+        number(path .. ".softness", channel.softness, 0, 180)
+
+        local levels = channel.levels
+        if type(levels) ~= "table" or #levels < 1 or #levels > 8 then
+          bad(path .. ".levels", "must be a list with 1 to 8 entries")
+        else
+          for index in pairs(levels) do
+            if type(index) ~= "number" or index < 1 or index > #levels or index % 1 ~= 0 then
+              bad(path .. ".levels", "must be a contiguous list")
+              break
+            end
+          end
+          local previous = base
+          for index = 1, #levels do
+            local value = levels[index]
+            local at = path .. ".levels[" .. index .. "]"
+            if number(at, value, base, 1) then
+              if value < previous then bad(at, "must be at least the previous level's saturation") end
+              previous = value
+            end
+          end
+        end
+        local swatch = channel.swatch
+        if type(swatch) ~= "table" then
+          bad(path .. ".swatch", "must be a table with r, g and b")
+        else
+          for component in pairs(components) do number(path .. ".swatch." .. component, swatch[component], 0, 1) end
+          for component in pairs(swatch) do
+            if not components[component] then bad(path .. ".swatch." .. tostring(component), "is not an RGB component") end
+          end
+        end
+      end
+    end
+    if count > 6 then bad("channels", "must contain at most 6 channels") end
+    return errors, {}
+  end,
+}
+
 -- File-only Steam settings: validate shape at startup using bundled data only.
 -- Fresh catalog relationships and add-on state checks belong to Prepare & Check.
 M.steam_settings = {
@@ -986,10 +1089,11 @@ do
     local env=require("mvtk.game.grant_spec").authoring_env({items=require "developer.config.items",
       abilities=require "developer.config.abilities",upgrades=require "developer.config.upgrades",weapons=require "developer.config.weapons",
       collectible_types=require "developer.config.collectible_types",key_ids=require "mvtk.core.key_ids",
-      world_census=require "developer.config.world_census_generated",leveling=require "developer.config.leveling"})
-    for _,err in ipairs(require("mvtk.game.progression.achievement_rules").validate(config,require("mvtk.core.game_events").EVENTS,env)) do
-      errors[#errors+1]=err
-    end
+      world_census=require "developer.config.world_census_generated",leveling=require "developer.config.leveling",
+      world_colors=require "developer.config.world_colors"})
+    local reward_errors,reward_warnings=require("mvtk.game.progression.achievement_rules").validate(config,require("mvtk.core.game_events").EVENTS,env)
+    for _,err in ipairs(reward_errors) do errors[#errors+1]=err end
+    for _,warning in ipairs(reward_warnings or {}) do warnings[#warnings+1]=warning end
     if type(config.sfx)=="string" and config.sfx~="" and not require("developer.config.sound_bank").sfx[config.sfx] then errors[#errors+1]="Unknown achievement sfx" end
     return errors,warnings
   end
@@ -1005,8 +1109,11 @@ do
     local env=require("mvtk.game.grant_spec").authoring_env({items=require "developer.config.items",
       abilities=require "developer.config.abilities",upgrades=require "developer.config.upgrades",weapons=require "developer.config.weapons",
       collectible_types=require "developer.config.collectible_types",key_ids=require "mvtk.core.key_ids",
-      world_census=require "developer.config.world_census_generated",leveling=require "developer.config.leveling"})
-    for _,err in ipairs(require("mvtk.game.quests.quest_rules").validate(config,env)) do errors[#errors+1]=err end
+      world_census=require "developer.config.world_census_generated",leveling=require "developer.config.leveling",
+      world_colors=require "developer.config.world_colors"})
+    local reward_errors,reward_warnings=require("mvtk.game.quests.quest_rules").validate(config,env)
+    for _,err in ipairs(reward_errors) do errors[#errors+1]=err end
+    for _,warning in ipairs(reward_warnings or {}) do warnings[#warnings+1]=warning end
     return errors,warnings
   end
 end
@@ -1035,6 +1142,21 @@ do
     local errors,warnings=baseline(config)
     local env={sfx=(require "developer.config.sound_bank").sfx or {}}
     for _,err in ipairs(require("mvtk.game.countdown_rules").validate(config,env)) do errors[#errors+1]=err end
+    local Spec=require "mvtk.game.grant_spec"
+    local grant_env={world_colors=require "developer.config.world_colors"}
+    for id,row in pairs(type(config.countdowns)=="table" and config.countdowns or {}) do
+      if type(row)=="table" and type(row.reward)=="string" then
+        for term in row.reward:gmatch("[^,]+") do
+          if term:match("^%s*color%s*:") or term:match("^%s*color%s*$") then
+            local _,ds=Spec.validate(term,grant_env)
+            for _,d in ipairs(ds) do
+              local target=d.severity=="error" and errors or warnings
+              target[#target+1]="countdowns."..tostring(id)..".reward: "..d.message
+            end
+          end
+        end
+      end
+    end
     return errors,warnings
   end
 end
@@ -1287,6 +1409,11 @@ M.player_settings = {
     max_stamina = { type = "number", range = {0, 1000}, description = "Maximum stamina" },
   },
   optional = {
+    landing_animation = { type = "table", fields = {
+      land_time = { type = "number", range = {0, 1}, optional = true },
+      wall_land_time = { type = "number", range = {0, 1}, optional = true },
+      min_air_time = { type = "number", range = {0, 1}, optional = true },
+    }},
     -- Movement controls without earlier config bounds keep accepting authored numbers.
     run_accel = { type = "number", range = {0, 120} },
     speed_jump_bonus = { type = "number", range = {0, 0.5} },
@@ -1334,6 +1461,8 @@ M.player_settings = {
       hang_idle_animation = { type = "string" },
       hang_move_animation = { type = "string" },
       mesh_animation = { type = "string" },
+      clip_cycle_px = { type = "number", range = {0, 4096}, optional = true },
+      clip_phase_px = { type = "number", optional = true },
       hang_offset_px = { type = "number", range = {0, 1000} },
     }},
     lantern = { type = "table", fields = {
@@ -1358,6 +1487,8 @@ M.player_settings = {
     run_mode = { type = "string", values = {"hold_button", "toggle"} },
     run_threshold = { type = "number", range = {0, 1.0} },
     walk_stop_deadzone = { type = "number", range = {0, 1.0}, description = "Neutral movement threshold used to clear the run gate" },
+    stick_axis_snap_degrees = { type = "number", range = {0, 44}, description = "Degrees either side of up, down, left and right inside which a controller stick counts as that one direction; 0 keeps every stick value" },
+    crouch_hurtbox_height_share = { type = "number", range = {0.3, 1}, description = "Share of standing hit height during an ordinary crouch with matching art" },
     extended_jump_height = { type = "number", range = {0, 875} },
     air_jumps = { type = "number", range = {0, 10} },
     collider_half_height = { type = "number", range = {10, 350} },
@@ -1365,11 +1496,21 @@ M.player_settings = {
     head_margin = { type = "number", range = {0, 350}, description = "Extra head clearance in base pixels" },
     collision_response = { type = "table" },
     spine_physics = { type = "table", fields = {
+      body_hurtbox = { type = "table", optional = true, fields = {
+        half_width = { type = "number", range = {0, 896}, optional = true },
+        half_height = { type = "number", range = {0, 896}, optional = true },
+        offset_y = { type = "number", range = {-1792, 1792}, optional = true },
+      }},
       bone_map = { type = "table", fields = {
         body = { type = "string" },
         foot_l = { type = "string" },
         foot_r = { type = "string" },
         head = { type = "string" },
+      }},
+      posture = { type = "table", optional = true, fields = {
+        slide = { type = "number", range = {0.1, 1}, optional = true },
+        compact = { type = "number", range = {0.1, 1}, optional = true },
+        ledge_hands = { type = "number", range = {0.3, 1.5}, optional = true },
       }},
     }},
     wall_climb = { type = "table", fields = {
@@ -1377,6 +1518,8 @@ M.player_settings = {
       speed = { type = "number", optional = true },
       climb_speed = { type = "number", optional = true },
       stick_speed = { type = "number", optional = true },
+      climb_up_animation = { type = "string", optional = true },
+      climb_down_animation = { type = "string", optional = true },
       wall_jump = { optional = true, fields = {
         slide_fall_speed = { type = "number", optional = true },
         slide_coyote_time = { type = "number", optional = true },
@@ -1425,7 +1568,14 @@ M.player_actions = {
   optional = {
     ranged = { type = "table" },
     down_strike = { type = "table" },
-    charge_attack = { type = "table" },
+    charge_attack = { type = "table", fields = {
+      ready_sfx = { type = "string", optional = true },
+      ready_flash = { type = "number", range = {0, 2}, optional = true },
+      ready_flash_color = { type = "table", optional = true, fields = {
+        { type = "number", range = {0, 1} }, { type = "number", range = {0, 1} },
+        { type = "number", range = {0, 1} }, { type = "number", range = {0, 1}, optional = true },
+      }},
+    }},
     air_dash = { type = "table" },
     slide = { type = "table" },
     backdash = { type = "table" },
@@ -1480,6 +1630,10 @@ M.default_bindings = {
     -- The pure custom validator applies this range to each action's value.
     hold_seconds = { type = "table", range = require("mvtk.core.input_binding_rules").HOLD_RANGE,
       description = "Per-action hold thresholds, 0.05 to 5 seconds" },
+    trigger_press_point = { type = "number", range = require("mvtk.core.input_binding_rules").TRIGGER_POINT_RANGE,
+      description = "How far a controller trigger is pulled (0 to 1) before it counts as pressed" },
+    trigger_release_point = { type = "number", range = require("mvtk.core.input_binding_rules").TRIGGER_POINT_RANGE,
+      description = "A held trigger counts as let go below this pull; no higher than the press point" },
   },
   custom_validate = function(config)
     return require("mvtk.core.input_binding_rules").validate(config), {}
@@ -1589,15 +1743,105 @@ M.boss_types = {
             feet_offset = {type = "number", description = "Pixels below the boss centre that stand on the floor"},
             teleport_interval = {type = "number", range = {0, math.huge}, description = "Seconds between idle blinks"},
             teleport_anchors = {type = "table", description = "Ordered anchor names for idle blinks"},
+            clips = {type = "table", description = "Timing by animation name"},
+            cues = {type = "table", description = "Sound cues for intro, phase change, stagger and defeat"},
+            warning_animation = {type = "string", description = "Pose while an attack warns before its clip starts"},
+            hurtbox = {type = "table", description = "Optional damage and contact box in world pixels"},
+            contact = {type = "table", description = "Optional body contact rules"},
+            intro_animation = {type = "string", description = "Entrance clip for this boss type"},
+            intro_duration = {type = "number", description = "Game seconds before combat starts"},
+            intro_replay = {type = "string", values = {"first_attempt", "always"}, description = "When to play the entrance"},
         },
         allow_unknown = true,
     },
     custom_validate = function(config)
+        local validate_cues = require("mvtk.bosses.attack_pattern_schema").validate_cues
         local errors = {}
+        local function check_cues(list, path)
+            if list == nil then return end
+            local ok, detail = validate_cues(list)
+            if not ok then errors[#errors + 1] = path .. " " .. detail end
+        end
         for name, preset in pairs(config) do
             local feet = type(preset) == "table" and preset.feet_offset
             if type(feet) == "number" and not (feet > 0 and feet < math.huge) then
                 errors[#errors + 1] = tostring(name) .. ".feet_offset must be finite and greater than 0"
+            end
+            if type(preset) == "table" then
+                local box = preset.hurtbox
+                local path = tostring(name) .. ".hurtbox"
+                if box ~= nil and type(box) ~= "table" then
+                    errors[#errors + 1] = path .. " must be a table"
+                elseif box then
+                    -- Defold's runtime box resize rejects dimensions below this in game units.
+                    for _, key in ipairs({"width", "height"}) do
+                        local value = box[key]
+                        if type(value) ~= "number" or not (value >= 0.00005 and value < math.huge) then
+                            errors[#errors + 1] = path .. "." .. key .. " must be finite and at least 0.00005 pixels"
+                        end
+                    end
+                    for _, key in ipairs({"offset_x", "offset_y"}) do
+                        local value = box[key]
+                        if value ~= nil and (type(value) ~= "number" or not (math.abs(value) < math.huge)) then
+                            errors[#errors + 1] = path .. "." .. key .. " must be finite"
+                        end
+                    end
+                    if box.bone ~= nil and (type(box.bone) ~= "string" or not box.bone:match("%S")) then
+                        errors[#errors + 1] = path .. ".bone must be nonempty text"
+                    end
+                end
+                local pose = preset.warning_animation
+                if pose ~= nil and (type(pose) ~= "string" or not pose:match("%S")) then
+                    errors[#errors + 1] = tostring(name) .. ".warning_animation must be nonempty text"
+                end
+                if type(preset.contact) == "table" then
+                    local path = tostring(name) .. ".contact."
+                    for key, value in pairs(preset.contact) do
+                        if key == "touch_gap" or key == "stay_rehit" then
+                            if type(value) ~= "number" or not (value >= 0 and value < math.huge) then
+                                errors[#errors + 1] = path .. key .. " must be finite and nonnegative"
+                            end
+                        elseif key == "during_warning" or key == "during_transition" or key == "repeat_while_touching" then
+                            if type(value) ~= "boolean" then
+                                errors[#errors + 1] = path .. key .. " must be a boolean"
+                            end
+                        else
+                            errors[#errors + 1] = path .. tostring(key) .. " is not a supported field"
+                        end
+                    end
+                end
+                local intro, duration, replay = preset.intro_animation, preset.intro_duration, preset.intro_replay
+                if intro ~= nil and (type(intro) ~= "string" or not intro:match("%S")) then
+                    errors[#errors + 1] = tostring(name) .. ".intro_animation must be nonempty text"
+                end
+                if duration ~= nil and not (type(duration) == "number" and duration >= 0 and duration < math.huge) then
+                    errors[#errors + 1] = tostring(name) .. ".intro_duration must be finite and nonnegative"
+                end
+                if replay ~= nil and replay ~= "first_attempt" and replay ~= "always" then
+                    errors[#errors + 1] = tostring(name) .. ".intro_replay must be first_attempt or always"
+                end
+                for clip, timing in pairs(type(preset.clips) == "table" and preset.clips or {}) do
+                    local path = tostring(name) .. ".clips." .. tostring(clip)
+                    if type(clip) ~= "string" or not clip:match("%S") or type(timing) ~= "table" then
+                        errors[#errors + 1] = path .. " must name a clip and give its timing as a table"
+                    elseif timing.windup ~= nil and not (type(timing.windup) == "number"
+                        and timing.windup >= 0 and timing.windup < math.huge) then
+                        errors[#errors + 1] = path .. ".windup must be finite and nonnegative"
+                    end
+                    if type(timing) == "table" then check_cues(timing.cues, path .. ".cues") end
+                end
+                local events = {intro = true, phase_change = true, stagger = true, death = true}
+                for event, list in pairs(type(preset.cues) == "table" and preset.cues or {}) do
+                    local path = tostring(name) .. ".cues." .. tostring(event)
+                    if events[event] then check_cues(list, path)
+                    else errors[#errors + 1] = path .. " is not a supported boss event" end
+                end
+                for index, phase in ipairs(type(preset.phases) == "table" and preset.phases or {}) do
+                    local transition = type(phase) == "table" and phase.transition
+                    if type(transition) == "table" then
+                        check_cues(transition.cues, tostring(name) .. ".phases." .. index .. ".transition.cues")
+                    end
+                end
             end
         end
         table.sort(errors)
@@ -2024,7 +2268,7 @@ M.shops = {
   name = "Shops", file = "developer/config/shops.lua", allow_unknown = false,
   required = {settings = {type = "table"}, catalogs = {type = "table"}},
   custom_validate = function(config)
-    local errors = shops_baseline_validate(config)
+    local errors, warnings = shops_baseline_validate(config), {}
     local function bad(path, rule) errors[#errors+1] = path.." "..rule end
     local function integer(n, min) return type(n) == "number" and n == n and n < math.huge and n >= min and n % 1 == 0 end
     local settings = type(config.settings) == "table" and config.settings or {}
@@ -2057,6 +2301,7 @@ M.shops = {
     local env = Spec.authoring_env({items = require "developer.config.items",
       upgrades = require "developer.config.upgrades", abilities = require "developer.config.abilities", weapons = require "developer.config.weapons",
       collectible_types = require "developer.config.collectible_types", key_ids = require "mvtk.core.key_ids",
+      world_colors = require "developer.config.world_colors",
       skip_travel_validation = true, instance_id = "config:shop", position = {x=0,y=0}})
     for id, catalog in pairs(type(config.catalogs) == "table" and config.catalogs or {}) do
       local path = "catalogs."..tostring(id)
@@ -2078,7 +2323,10 @@ M.shops = {
               if entry.stock ~= nil and not integer(entry.stock,1) then bad(at..".stock","must be an integer >= 1") end
               local ok, ds, gives = Spec.validate(entry.gives,env)
               if not ok or #gives == 0 then bad(at..".gives","must contain valid grants") end
-              for _, d in ipairs(ds) do if d.severity == "error" then bad(at..".gives",d.message) end end
+              for _, d in ipairs(ds) do
+                if d.severity == "error" then bad(at..".gives",d.message)
+                elseif d.code == "grant_color_off" then warnings[#warnings+1] = at..".gives "..d.message end
+              end
               if entry.requires ~= nil then bad(at..".requires","belongs in upgrades.lua") end
               for _, key in ipairs({"requires_flag", "locked_text", "set_flag", "name", "description"}) do
                 if entry[key] ~= nil and type(entry[key]) ~= "string" then bad(at.."."..key,"must be text") end
@@ -2101,7 +2349,7 @@ M.shops = {
         end
       end
     end
-    return errors, {}
+    return errors, warnings
   end,
 }
 
@@ -2112,6 +2360,7 @@ M.reward_text = {
     fast_travel_format = { type = "string" }, notice_duration = { type = "number", range = { 0, 60 } },
     hidden_kinds = { type = "table" },
   },
+  optional = { color_format = { type = "string" } },
   custom_validate = function(config)
     local errors = {}
     for kind, hidden in pairs(config.hidden_kinds or {}) do
@@ -2217,6 +2466,29 @@ local function loose_table_schema(name, file)
 end
 
 M.ability_defaults = loose_table_schema("Ability Defaults", "developer/config/ability_defaults.lua")
+M.swim_settings = loose_table_schema("Swim Settings", "developer/config/swim_settings.lua")
+local low_air_warning_schema = {
+  type = "table",
+  fields = {
+    sound = { type = "string", optional = true },
+    threshold = { type = "number", range = {0, 1}, optional = true },
+    interval = { type = "number", optional = true },
+    critical_threshold = { type = "number", range = {0, 1}, optional = true },
+    critical_interval = { type = "number", optional = true },
+  },
+}
+M.swim_settings.custom_validate = function(config)
+  local warning = config.low_air_warning
+  if warning == nil then return end
+  local errors = M.validate_field(warning, low_air_warning_schema, "low_air_warning")
+  if #errors == 0 then
+    local threshold, critical = warning.threshold or 0.3, warning.critical_threshold or 0.1
+    local interval, faster = warning.interval or 1, warning.critical_interval or 0.5
+    if critical >= 0 and critical < threshold and threshold <= 1
+      and faster > 0 and faster < interval and interval < math.huge then return end
+  end
+  return {}, {"swim_settings.low_air_warning is invalid; using defaults"}
+end
 M.gate_types = loose_table_schema("Gate Types", "developer/config/gate_types.lua")
 M.hazard_types = loose_table_schema("Hazard Types", "developer/config/hazard_types.lua")
 M.hazard_types.custom_validate = function(config)
@@ -2250,6 +2522,10 @@ M.hazard_types.custom_validate = function(config)
   return errors, {}
 end
 M.movement_zone_types = loose_table_schema("Movement Zone Types", "developer/config/movement_zone_types.lua")
+M.interaction = {
+  name = "Interaction", file = "developer/config/interaction.lua", allow_unknown = false,
+  optional = {default_priority = {type = "number"}, default_range = {type = "number"}},
+}
 M.carry_settings = {
   name="Carry Settings", file="developer/config/carry_settings.lua", allow_unknown=false,
   required={hold_above_ratio={type="number",range={0,10}}, throw_angle={type="number",range={0,180}},
@@ -2357,11 +2633,19 @@ M.hud_layout = {
 M.ui_theme = loose_table_schema("UI Theme", "developer/config/ui_theme.lua")
 M.settings_defaults = loose_table_schema("Settings Defaults", "developer/config/settings_defaults.lua")
 M.game_config = loose_table_schema("Game Config", "developer/config/game_config.lua")
+M.game_config.optional.player = { type = "table", fields = {
+  respawn = { type = "table", optional = true, fields = {
+    restart_cover_fade = { type = "number", optional = true, range = {0, math.huge} },
+    restart_rebuild_delay = { type = "number", optional = true, range = {0, math.huge} },
+    restart_fade_in = { type = "number", optional = true, range = {0, math.huge} },
+  }},
+}}
 
 M.display_settings = {
   name = "Display Settings", file = "developer/config/display_settings.lua",
   required = { letterbox_color = { type = "table" } },
-  optional = { view = { type = "table" }, post = { type = "table" }, startup = { type = "table" } },
+  optional = { view = { type = "table" }, post = { type = "table" }, startup = { type = "table" },
+    frame_rate = { type = "table" } },
   custom_validate = function(config, design_aspect)
     local errors = {}
     local rgb = config.letterbox_color
@@ -2378,10 +2662,44 @@ M.display_settings = {
         end
       end
     end
-    local allowed = { letterbox_color = true, view = true, post = true, startup = true }
+    local allowed = { letterbox_color = true, view = true, post = true, startup = true, frame_rate = true }
     for key in pairs(config) do
       if not allowed[key] then
-        errors[#errors + 1] = "display_settings only accepts letterbox_color, view, post and startup"
+        errors[#errors + 1] = "display_settings only accepts letterbox_color, view, post, startup and frame_rate"
+      end
+    end
+    if config.frame_rate ~= nil then
+      local rate = config.frame_rate
+      if type(rate) ~= "table" then
+        errors[#errors + 1] = "frame_rate must be a table"
+      else
+        for key in pairs(rate) do
+          if key ~= "default" and key ~= "player_choice" and key ~= "choices" then
+            errors[#errors + 1] = "unknown frame_rate key: " .. tostring(key)
+          end
+        end
+        if rate.player_choice ~= nil and type(rate.player_choice) ~= "boolean" then
+          errors[#errors + 1] = "frame_rate.player_choice must be a boolean"
+        end
+        if rate.choices ~= nil then
+          local seen, count, invalid = {}, 0, false
+          if type(rate.choices) == "table" then
+            for index, value in pairs(rate.choices) do
+              if type(index) ~= "number" or index < 1 or index % 1 ~= 0 or index > #rate.choices
+                or not FrameRateLimit.is_valid(value) or seen[value] then
+                invalid = true
+                break
+              end
+              seen[value], count = true, count + 1
+            end
+          end
+          if invalid or type(rate.choices) ~= "table" or count == 0 or count ~= #rate.choices then
+            errors[#errors + 1] = "frame_rate.choices must be a list of distinct whole-number limits (0 is Screen)"
+          end
+        end
+        if rate.default ~= nil and FrameRateLimit.resolve(rate) ~= rate.default then
+          errors[#errors + 1] = "frame_rate.default must be Screen (0) or one of frame_rate.choices"
+        end
       end
     end
     if config.startup ~= nil then
@@ -2489,6 +2807,31 @@ M.display_settings = {
 M.narrative_dialogues = loose_table_schema("Narrative Dialogues", "developer/config/narrative/dialogues.lua")
 M.narrative_dialogues_authored = loose_table_schema("Narrative Dialogues (authored)", "developer/config/narrative/dialogues_authored.lua")
 M.combat_config = loose_table_schema("Combat Config", "config/combat_config.lua")
+M.combat_config.optional = { attack_sets = { type = "table" }, parry = { type = "table" } }
+M.combat_config.custom_validate = function(config)
+  local errors = {}
+  local sets = type(config.attack_sets) == "table" and config.attack_sets or {}
+  local attacks = type(config.attacks) == "table" and config.attacks or {}
+  for id, set in pairs(sets) do
+    if type(set) == "table" and set.swimming ~= nil then
+      local path = "attack_sets." .. tostring(id) .. ".swimming"
+      if type(set.swimming) ~= "table" then
+        errors[#errors + 1] = path .. " must be a table"
+      else
+        for input, attack in pairs(set.swimming) do
+          if type(attack) ~= "string" or not attacks[attack] then
+            errors[#errors + 1] = path .. "." .. tostring(input) .. " must name an attack id"
+          end
+        end
+      end
+    end
+  end
+  local parry = config.parry
+  if type(parry) == "table" and parry.while_swimming ~= nil and type(parry.while_swimming) ~= "boolean" then
+    errors[#errors + 1] = "parry.while_swimming must be a boolean"
+  end
+  return errors, {}
+end
 M.combat_overrides = loose_table_schema("Combat Overrides", "config/combat_overrides.lua")
 for _, kind in ipairs({ "combat_config", "combat_overrides", "player_art" }) do
   M[kind].optional = M[kind].optional or {}

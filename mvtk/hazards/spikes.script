@@ -6,6 +6,7 @@
 
 local Pause = require "mvtk.core.pause"
 local HazardRegistry = require "mvtk.hazards.hazard_registry"
+local CrouchCover = require "mvtk.player.crouch_cover"
 
 go.property("damage", 30)
 go.property("stun_t", -1) -- Recovery seconds; -1 inherits player hurt config, 0 disables.
@@ -38,6 +39,7 @@ function on_message(self, message_id, message, sender)
     if Pause.get() then return end
     if message_id == hash("collision_response") and self.extended then
         if message.other_group == hash("player") then
+            if CrouchCover.blocks_fixture(sender) then return end
             HazardRegistry.post_damage(message.other_id, {
                 amount = self.damage,
                 stun_t = self.stun_t,

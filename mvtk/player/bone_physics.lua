@@ -30,8 +30,16 @@ local DEFAULT_COLLIDER_FOOT_SAMPLES = { -0.45, 0.0, 0.45 }
 -- Values are multiplied by half_height, so 0.0 = center, 0.5 = near top, -0.5 = near bottom
 -- Ordered from bottom to top - we check lower first so stair detection logic can work
 local DEFAULT_WALL_SAMPLES = { -0.5, 0.0, 0.5 }
+-- Spacing (px) of the extra wall samples between a bone-physics hero's waist
+-- samples and his head, and how far below the head the highest one runs.
+local UPPER_SAMPLE_SPACING = 32
+local UPPER_SAMPLE_MARGIN = 4
 local DEFAULT_TILE_HEIGHT = tonumber(TileSettings.height or TileSettings.tile_height) or 128
 local DEFAULT_MIN_WALL_CLIMB_TILES = 3
+-- Three missed 60 Hz updates, including the one at the deadline. Three
+-- binary32 engine steps exceed 50 ms by about 2.61 ns.
+local GROUND_REFERENCE_STEP = 1 / 60
+local GROUND_BRIDGE_LIMIT = 3 * GROUND_REFERENCE_STEP + 1e-8
 
 local PLATFORM = SurfaceClassifier.GROUPS.PLATFORM
 local PLATFORM_GROUPS = { PLATFORM }
@@ -52,6 +60,8 @@ for _, g in ipairs(SurfaceClassifier.RAYCAST.WALL) do
   end
 end
 local CEILING_GROUPS = SurfaceClassifier.RAYCAST.CEILING
+-- Moving and crumbling bodies in the terrain groups (moving platforms, crumble platforms, pushables).
+local PatrolObstacles = require "mvtk.enemies.patrol_obstacles"
 
 local function raycast_without_inverted(origin, target, groups)
   local hit = physics.raycast(origin, target, groups)
@@ -121,6 +131,17 @@ local function ensure_offsets(self)
   end
 
   if all_found then
+    -- Both feet stand on the floor in the calibration pose, and with both
+    -- rays on the floor the resolver keeps the higher root. A foot whose bone
+    -- sits higher in its shoe has a smaller root-to-bone distance, so whenever
+    -- it was the only foot found, the root dropped by the difference for that
+    -- draw. Every foot uses the standing root's distance; the other foot may
+    -- then hover by at most that difference.
+    local standing
+    for _, name in ipairs(ctx.feet) do
+      standing = math.max(standing or -math.huge, ctx.offsets[name])
+    end
+    for _, name in ipairs(ctx.feet) do ctx.offsets[name] = standing end
     ctx.use_bone_feet = true
     ctx.offsets_ready = true
     if ctx.debug then print("[BONE PHYSICS] Foot offsets locked from bone data") end
@@ -146,6 +167,8 @@ local function count_ground_support_hits(self, root_x, root_y, expected_root_y, 
 
   local half_width = self.collider_half_width or 30
   local half_height = self.collider_half_height or 60
+  -- The soles, not the waist box: a bone-physics hero stands on his foot bones.
+  local stand = ColliderBounds.stand(self)
   local adjust = ctx.foot_floor_adjust or 0
   local lift = ctx.foot_probe_lift or 12
   local max_probe = math.max(24, math.min(ctx.max_step_up or 132, 64))
@@ -155,11 +178,11 @@ local function count_ground_support_hits(self, root_x, root_y, expected_root_y, 
 
   for _, offset in ipairs(offsets) do
     local sample_x = root_x + (half_width * offset)
-    local origin = sv(7, sample_x, root_y - half_height + adjust + lift, 0)
-    local target = sv(8, sample_x, root_y - half_height + adjust - max_probe, 0)
+    local origin = sv(7, sample_x, root_y - stand + adjust + lift, 0)
+    local target = sv(8, sample_x, root_y - stand + adjust - max_probe, 0)
     local hit = raycast_without_inverted(origin, target, ctx.ground_groups)
     if hit and SurfaceClassifier.is_ground_collision(hit, ctx.max_slope_angle) then
-      local candidate_root = hit.position.y + half_height - adjust
+      local candidate_root = hit.position.y + stand - adjust
       if math.abs(candidate_root - expected_root_y) <= tolerance then
         hits = hits + 1
       end
@@ -265,7 +288,7 @@ local function try_step_up(self, dir, hit, foot_y)
     return false
   end
 
-  local desired_y = step_hit.position.y + half_height - (ctx.foot_floor_adjust or 0)
+  local desired_y = step_hit.position.y + ColliderBounds.stand(self) - (ctx.foot_floor_adjust or 0)
   -- Reject if the step surface is far to the side (prevents climbing through thin vertical walls)
   if math.abs(step_hit.position.x - self.pos.x) > (half_width * 1.1) then
     return false
@@ -328,12 +351,37 @@ local function probe_wall_face(ctx, dir, wall_x, sample_y)
   return hit, SurfaceClassifier.wall_side_from_normal(hit.normal, dir)
 end
 
+-- How far a bone-physics hero moved up (+) or down (-) this draw after his
+-- body touched the face (resolve_horizontal keeps it in _wall_touch_dy). The
+-- wall solver meets a contact only at the end of a draw: a 60 Hz draw rises 30
+-- to 36 px early in a jump and a 240 Hz draw a quarter of that, so the same jump
+-- met the ledge window with his hands 83 px above a 3-tile wall's edge at 60 Hz
+-- (a cling) and 60 px above it at 240 Hz (a hang), gym runs
+-- body-ledge-b-spine-60/240. The window also covers where his hands were since
+-- the touch: down by a rise, up by a fall.
+local function touch_rise(self)
+  return math.max(0, tonumber(self._wall_touch_dy) or 0)
+end
+local function touch_fall(self)
+  return math.max(0, -(tonumber(self._wall_touch_dy) or 0))
+end
+
 --- Check whether the player's current wall contact is a ledge lip.
 -- A lip has a climbable wall at the collider centre but no wall at the
 -- existing +0.5 * half-height wall sample. Keeping this probe here makes the
 -- hang state use the same groups, clearance and surface classification as the
 -- normal wall solver.
 -- @return is_lip, center_hit, top_hit, probe_available
+-- The walkable top of the face's own body above the face sample `face` and below `high`, found by
+-- a ray down just inside the face, or nil. A ray that starts inside a solid (a roof) finds nothing.
+local function walkable_top(ctx, side, face, high)
+  if not (face and face.position) then return nil end
+  local x = face.position.x + side * 4
+  local top = raycast_without_inverted(sv(3, x, high, 0), sv(4, x, face.position.y, 0), ctx.wall_groups)
+  if top and top.id == face.id and SurfaceClassifier.is_ground_collision(top, ctx.max_slope_angle) then return top end
+  return nil
+end
+
 function M.probe_ledge_lip(self, wall_side)
   local ctx = self and self._bone_physics
   local side = tonumber(wall_side) or 0
@@ -346,12 +394,116 @@ function M.probe_ledge_lip(self, wall_side)
   local half_height = self.collider_half_height or 60
   local wall_x = (self.pos and self.pos.x or go.get_position().x) + (side * half_width)
   local root_y = self.pos and self.pos.y or go.get_position().y
+  local low, high = root_y, root_y + (0.5 * half_height)
+  local hands = ColliderBounds.ledge_hands(self)
+  if hands then
+    -- A bone-physics hero catches a ledge with his hands: the edge lies within a
+    -- quarter of his standing height below them (the sprite's window is a
+    -- quarter of its collider), and the hang then puts his hands on it. The
+    -- window spans every height his hands passed since he touched the face.
+    high = root_y + hands
+    low = high - 0.25 * (ColliderBounds.standing_top(self) - ColliderBounds.bottom(self)) - touch_rise(self)
+    high = high + touch_fall(self)
+  end
 
-  local center_hit, center_side = probe_wall_face(ctx, side, wall_x, root_y)
-  local top_hit, top_side = probe_wall_face(ctx, side, wall_x, root_y + (0.5 * half_height))
+  local center_hit, center_side = probe_wall_face(ctx, side, wall_x, low)
+  local top_hit, top_side = probe_wall_face(ctx, side, wall_x, high)
   local center_is_wall = center_hit ~= nil and center_side == side
   local top_is_wall = top_hit ~= nil and top_side == side
-  return center_is_wall and not top_is_wall, center_hit, top_hit, true
+  -- A lip is a walkable top above the face: under a ceiling the high sample starts inside the
+  -- roof and misses, and the roof corner hung him from no edge at all (Codex's second review of
+  -- the movement fixes, finding 5). Without one he clings, and A still kicks off.
+  local is_lip = center_is_wall and not top_is_wall and walkable_top(ctx, side, center_hit, high) ~= nil
+  return is_lip, center_hit, top_hit, true
+end
+
+--- The root height that hangs a bone-physics hero's hands on the edge he just
+-- caught (probe_ledge_lip's center hit), or nil to keep his height: a hero
+-- without bone feet, or no top surface found.
+function M.ledge_hang_root(self, wall_side, center_hit)
+  local ctx = self and self._bone_physics
+  local hands = ctx and ColliderBounds.ledge_hands(self)
+  if not (hands and center_hit and center_hit.position and physics and physics.raycast) then return nil end
+  local side = (tonumber(wall_side) or 0) < 0 and -1 or 1
+  local root_y = self.pos and self.pos.y or go.get_position().y
+  local reach = 0.25 * (ColliderBounds.standing_top(self) - ColliderBounds.bottom(self)) + touch_rise(self)
+  local x = center_hit.position.x + side * 4
+  local ok, hit = pcall(raycast_without_inverted, vmath.vector3(x, root_y + hands + touch_fall(self) + 4, 0),
+    vmath.vector3(x, root_y + hands - reach - 4, 0), ctx.ground_groups)
+  if not (ok and hit and hit.position) then return nil end
+  return hit.position.y - hands
+end
+
+--- Whether the face beside a bone-physics hero goes on above his hands and
+-- ends within `rise` px of them: an edge his jump will carry his hands to.
+-- Wall rays from outside the face, at most UPPER_SAMPLE_SPACING apart; the
+-- last one is exactly `rise` above his hands. false for a hero without bone feet.
+function M.ledge_edge_within(self, wall_side, rise)
+  local ctx = self and self._bone_physics
+  local hands = ctx and ColliderBounds.ledge_hands(self)
+  local side = tonumber(wall_side) or 0
+  rise = tonumber(rise) or 0
+  if not hands or side == 0 or rise <= 0 or not (physics and physics.raycast) then return false end
+  side = side < 0 and -1 or 1
+  local wall_x = self.pos.x + side * (self.collider_half_width or 30)
+  local y = self.pos.y + hands
+  local hit, hit_side = probe_wall_face(ctx, side, wall_x, y)
+  if not (hit and hit_side == side) then return false end
+  local steps = math.max(1, math.ceil(rise / UPPER_SAMPLE_SPACING))
+  for i = 1, steps do
+    hit, hit_side = probe_wall_face(ctx, side, wall_x, y + rise * i / steps)
+    if not (hit and hit_side == side) then return true end
+  end
+  return false
+end
+
+--- Whether the face beside a bone-physics hero ends below his hands, out of the
+-- lip probe's reach: no wall at his hands, nor (rising) down to the window's
+-- lowest point (probe_ledge_lip's low sample), and a wall further down, above his
+-- soles. His hands went over the edge before his body reached the face (the
+-- ability test world, station 18, Right and Jump in the same frame 0.4 tile from the
+-- raised floor: the body reached the face with his hands 95 px over the edge at
+-- 60 Hz and 100 px at 240 Hz, the window is 82.4 px, and he clung with his hands
+-- in the air above the top; runs moves-ledge-keys60, moves-ledge-full60 and
+-- moves-ledge-full240). Falling, the hands themselves are the top: they reach the
+-- edge in the draw that passes it, and the lip probe's window (up by the fall)
+-- hangs them there. false for a hero without bone feet.
+--
+-- The face must show a real lip (Codex's review of the movement fixes, finding 3): static
+-- terrain in the solid group, not a body that moves or crumbles, with a walkable top of the
+-- same body above the face sample and below the hands. A steep slope's side (no walkable top),
+-- a moving platform's side and a one-way platform's edge (another group) keep the cling at the
+-- touch they had before.
+local function lip_above(ctx, side, face, high)
+  local solid = SurfaceClassifier.GROUPS.SOLID
+  if face.group ~= solid or PatrolObstacles.excludes(face.id, face.group) then return false end
+  local top = walkable_top(ctx, side, face, high)
+  return top ~= nil and top.group == solid
+end
+
+function M.ledge_edge_below(self, wall_side)
+  local ctx = self and self._bone_physics
+  local hands = ctx and ColliderBounds.ledge_hands(self)
+  local side = tonumber(wall_side) or 0
+  if not hands or side == 0 or not (physics and physics.raycast) then return false end
+  side = side < 0 and -1 or 1
+  local wall_x = self.pos.x + side * (self.collider_half_width or 30)
+  local high = self.pos.y + hands
+  local low = high
+  if (tonumber(self.vy) or 0) > 0 then
+    low = high - 0.25 * (ColliderBounds.standing_top(self) - ColliderBounds.bottom(self)) - touch_rise(self)
+  end
+  for _, y in ipairs({ high, low }) do
+    local hit, hit_side = probe_wall_face(ctx, side, wall_x, y)
+    if hit and hit_side == side then return false end
+  end
+  local soles = self.pos.y + ColliderBounds.bottom(self)
+  local steps = math.max(1, math.ceil((low - soles) / UPPER_SAMPLE_SPACING))
+  for i = 1, steps do
+    local hit, hit_side = probe_wall_face(ctx, side, wall_x, low - (low - soles) * i / steps)
+    if hit and hit_side == side then return lip_above(ctx, side, hit, high) end
+  end
+  return false
 end
 
 local function ledge_raycast(origin, target, groups, cast)
@@ -375,6 +527,9 @@ function M.probe_ledge_support(self, authored_target, hang_start, opts)
 
   local half_width = self.collider_half_width or 30
   local half_height = self.collider_half_height or 60
+  -- A climbed top puts the soles on the surface (T5: a bone-physics hero stood
+  -- 57 px low, the waist box's height, and dropped through a one-way perch).
+  local stand = ColliderBounds.stand(self)
   local floor_adjust = ctx.foot_floor_adjust or 0
   local min_surface_y = tonumber(opts.min_surface_y)
     or (hang_start.y - (half_height * 0.5))
@@ -392,7 +547,7 @@ function M.probe_ledge_support(self, authored_target, hang_start, opts)
       and hit.position.y >= min_surface_y
       and SurfaceClassifier.is_ground_collision(hit, ctx.max_slope_angle)
     then
-      local root_y = hit.position.y + half_height - floor_adjust
+      local root_y = hit.position.y + stand - floor_adjust
       if root_y <= authored_target.y + max_snap_up then
         candidates[#candidates + 1] = { hit = hit, root_y = root_y }
       end
@@ -448,6 +603,16 @@ function M.sweep_ledge_motion(self, from_pos, to_pos)
   -- self-blocking the final destination check.
   local face_x_extent = math.max(1, half_width - 1)
   local face_y_extent = math.max(1, half_height - 1)
+  local y_low, y_high = -face_y_extent, face_y_extent
+  local y_samples = { y_low, 0, y_high }
+  if ColliderBounds.bone_feet(ctx) then
+    -- A bone-physics hero reaches from his soles to his head bone: a climb that
+    -- would put his head into a ceiling is refused like any blocked climb.
+    y_low, y_high = ColliderBounds.bottom(self) + 1, ColliderBounds.top(self) - 1
+    local count = math.max(2, math.ceil((y_high - y_low) / 64))
+    y_samples = {}
+    for i = 0, count do y_samples[#y_samples + 1] = y_low + (y_high - y_low) * i / count end
+  end
   local dx = (to_pos.x or 0) - (from_pos.x or 0)
   local dy = (to_pos.y or 0) - (from_pos.y or 0)
   local epsilon = 0.001
@@ -463,7 +628,7 @@ function M.sweep_ledge_motion(self, from_pos, to_pos)
   if math.abs(dx) > epsilon then
     local dir = dx < 0 and -1 or 1
     local face_x = from_pos.x + dir * face_x_extent
-    for _, y_offset in ipairs({ -face_y_extent, 0, face_y_extent }) do
+    for _, y_offset in ipairs(y_samples) do
       local y = from_pos.y + y_offset
       local blocked, reason = cast_blocked(
         vmath.vector3(face_x, y, from_pos.z or 0),
@@ -474,7 +639,7 @@ function M.sweep_ledge_motion(self, from_pos, to_pos)
   end
 
   if dy > epsilon then
-    local face_y = from_pos.y + face_y_extent
+    local face_y = from_pos.y + y_high
     for _, x_offset in ipairs({ -face_x_extent, 0, face_x_extent }) do
       local x = from_pos.x + x_offset
       local blocked, reason = cast_blocked(
@@ -487,7 +652,7 @@ function M.sweep_ledge_motion(self, from_pos, to_pos)
 
   -- Destination interior: stay one pixel inside the collider so a
   -- supported foot touching the floor is not mistaken for penetration.
-  for _, y_offset in ipairs({ -face_y_extent, 0, face_y_extent }) do
+  for _, y_offset in ipairs(y_samples) do
     local y = to_pos.y + y_offset
     local blocked, reason = cast_blocked(
       vmath.vector3(to_pos.x - face_x_extent, y, to_pos.z or 0),
@@ -498,8 +663,8 @@ function M.sweep_ledge_motion(self, from_pos, to_pos)
   for _, x_offset in ipairs({ -face_x_extent, 0, face_x_extent }) do
     local x = to_pos.x + x_offset
     local blocked, reason = cast_blocked(
-      vmath.vector3(x, to_pos.y - face_y_extent, to_pos.z or 0),
-      vmath.vector3(x, to_pos.y + face_y_extent, to_pos.z or 0),
+      vmath.vector3(x, to_pos.y + y_low, to_pos.z or 0),
+      vmath.vector3(x, to_pos.y + y_high, to_pos.z or 0),
       "destination_blocked")
     if blocked then return false, reason end
   end
@@ -551,6 +716,69 @@ local function has_min_climbable_wall_height(self, dir, hit)
   return measured_height >= required_height, measured_height, required_height
 end
 
+-- A bone-physics hero reaches from his soles to his head bone, far above the
+-- waist samples: a roof lower than his head let him walk on with his head in
+-- it (gym walk 2026-11-24, station 13). His samples stop below his posture's
+-- head and more run up to it. Those upper samples block, but only the waist
+-- samples start a wall contact, so where a cling can start is unchanged.
+-- Returns the sample list (fractions of the half height) and the index of the
+-- first upper sample.
+local body_samples = {}
+local function wall_samples_for(self, ctx, half_height)
+  local samples = ctx.wall_samples or DEFAULT_WALL_SAMPLES
+  if not ColliderBounds.bone_feet(ctx) or half_height <= 0 then return samples, nil end
+  local top = ColliderBounds.top(self) - UPPER_SAMPLE_MARGIN
+  for i = #body_samples, 1, -1 do body_samples[i] = nil end
+  local highest
+  for _, sample in ipairs(samples) do
+    if sample * half_height <= top then
+      body_samples[#body_samples + 1] = sample
+      highest = sample * half_height
+    end
+  end
+  local first_upper = #body_samples + 1
+  if not highest then
+    body_samples[first_upper] = top / half_height
+  elseif top - highest > 1 then
+    local count = math.ceil((top - highest) / UPPER_SAMPLE_SPACING)
+    for i = 1, count do
+      body_samples[#body_samples + 1] = (highest + (top - highest) * i / count) / half_height
+    end
+  end
+  return body_samples, first_upper
+end
+
+-- Box2D rays ignore the shape they start in, and walls and floors are stacked
+-- rectangles (Prepare & Check merges tile rows), so a ray from inside one meets
+-- the next one's face at a seam inside the solid. A point inside a solid is
+-- found from outside it: cast from the point toward `side`, then back from just
+-- past whatever that ray met (or from its end) to the point. A face met on the
+-- way back belongs to a solid the point is in; its x is returned.
+local SOLID_GROUPS = { SurfaceClassifier.GROUPS.SOLID }
+local function solid_face(x, y, side, reach)
+  local out = physics.raycast(sv(3, x, y, 0), sv(4, x + side * reach, y, 0), SOLID_GROUPS)
+  local back_x = out and out.position.x + side * 0.5 or x + side * reach
+  local back = physics.raycast(sv(3, back_x, y, 0), sv(4, x, y, 0), SOLID_GROUPS)
+  return back and back.position.x or nil
+end
+
+-- A body whose wall-sample line is inside a solid (a shove, a placement) is put
+-- flush against the solid's nearer face; true when it moved. One-way platforms
+-- and blocks are not solids here.
+local function push_out_of_solid(self, half_width, y)
+  if not (physics and physics.raycast) then return false end
+  local x, reach = self.pos.x, 2 * half_width
+  local right, left = solid_face(x, y, 1, reach), solid_face(x, y, -1, reach)
+  if not (right or left) then return false end
+  local to_right = right and right + half_width + 0.25
+  local to_left = left and left - half_width - 0.25
+  local target = to_right
+  if not target or (to_left and x - to_left < to_right - x) then target = to_left end
+  dbg(self, "Pushed out of a solid: x %.2f -> %.2f at y %.2f", x, target, y)
+  self.pos.x = target
+  return true
+end
+
 local function resolve_horizontal(self, prev_pos, bypass_ceiling)
   local ctx = self._bone_physics
   local displacement = self.pos - prev_pos
@@ -558,7 +786,8 @@ local function resolve_horizontal(self, prev_pos, bypass_ceiling)
   -- Ladder exits validate their own landing; walking step-up must not move or
   -- ground a climber before that transition succeeds.
   local ladder_climbing = self._in_climb and not self._in_water
-  
+  self._wall_touch_dy = nil
+
   -- Determine direction from velocity if not moving this frame
   local dir
   if dx == 0 then
@@ -597,21 +826,32 @@ local function resolve_horizontal(self, prev_pos, bypass_ceiling)
 
   -- Key insight: only treat a surface as a "wall" if it's ABOVE our foot level
   -- Anything at or below foot level is potential ground we can walk on
-  local foot_y = self.pos.y - half_height
+  local foot_y = self.pos.y - ColliderBounds.stand(self)
   local max_step = ctx.max_step_up or 140  -- How high can we step up (should match tile height)
 
   -- Use fewer samples for wall detection - skip lower samples that might hit stairs
   -- Sample at knee height and above to avoid treating stair steps as walls
-  local wall_samples = ctx.wall_samples or DEFAULT_WALL_SAMPLES
+  local wall_samples, first_upper = wall_samples_for(self, ctx, half_height)
   
   dbg(self, "H-CHECK: dx=%.2f dir=%d ray_len=%.1f samples=%d pos=(%.1f,%.1f) half_w=%.1f",
     dx, dir, ray_length, #wall_samples, self.pos.x, self.pos.y, half_width)
   
-  for _, sample in ipairs(wall_samples) do
+  -- A fast move (a 60 Hz slide covers 64 px a draw) can carry the centre past a
+  -- face the last draw saw just beyond the collider edge, and a ray that starts
+  -- inside a solid ignores it. Start from where the centre was when this draw
+  -- began; a jump wider than the body is a teleport and keeps the old origin.
+  local origin_x = self.pos.x
+  if math.abs(dx) <= 2 * half_width + (ctx.wall_clearance or 6) then origin_x = prev_pos.x end
+  -- A body already inside a wall: every ray below starts inside it and misses
+  -- it, so he walked on through. Put him flush with its nearer face first.
+  if push_out_of_solid(self, half_width, self.pos.y + wall_samples[1] * half_height) then origin_x = self.pos.x end
+
+  for index, sample in ipairs(wall_samples) do
+    local upper = first_upper ~= nil and index >= first_upper
     local sample_y = self.pos.y + sample * half_height
     -- Cast from CENTER of collider (not edge) so we can detect walls even when overlapping
     -- Using scratch vectors sv(1)/sv(2) to avoid per-iteration allocations
-    local origin = sv(1, self.pos.x, sample_y, 0)
+    local origin = sv(1, origin_x, sample_y, 0)
     local target_x = self.pos.x + dir * (ray_length + half_width)
     local target = sv(2, target_x, sample_y, 0)
     local hit = raycast_without_inverted(origin, target, ctx.wall_groups)
@@ -654,7 +894,7 @@ local function resolve_horizontal(self, prev_pos, bypass_ceiling)
         -- Facing alone cannot snap an unsupported body sideways while its
         -- outer edge brushes a face outside the ceiling shoulder ray.
         passive_face = hit.position.x
-      elseif not ladder_climbing and within_step_range and try_step_up(self, dir, hit, foot_y) then
+      elseif not upper and not ladder_climbing and within_step_range and try_step_up(self, dir, hit, foot_y) then
         stepped_up = true
         dbg(self, "Stepped up over obstacle: sample=%.2f hit_height=%.1f group=%s", sample, hit_height_above_feet, tostring(hit.group))
         break
@@ -671,6 +911,7 @@ local function resolve_horizontal(self, prev_pos, bypass_ceiling)
         -- Otherwise each snap back toward the ladder selects the opposite face
         -- and oscillates between the two lips. Actual overlaps still block.
         local at_wall = penetration > (ladder_climbing and 0 or -attach_slop)
+        local intended_x = self.pos.x
         if at_wall then
           -- Within attach range: snap flush so the player attaches cleanly in one
           -- frame instead of latching at a gap and creeping in over many frames.
@@ -684,8 +925,9 @@ local function resolve_horizontal(self, prev_pos, bypass_ceiling)
         -- farther purely to block/zero velocity early; cling must not latch from
         -- a gap, or it freezes the player in mid-air short of the wall.
         if at_wall then
-          wall_side = SurfaceClassifier.wall_side_from_normal(normal, dir)
-          physical_wall = wall_side
+          physical_wall = SurfaceClassifier.wall_side_from_normal(normal, dir)
+          -- A roof or ledge face at head height blocks; it does not start a cling.
+          if not upper then wall_side = physical_wall end
         end
         if wall_side ~= 0 then
           -- A short wall still stops the steering lock even if it cannot be climbed.
@@ -699,6 +941,16 @@ local function resolve_horizontal(self, prev_pos, bypass_ceiling)
               measured_height, required_height, wall_side, tostring(hit.group))
             wall_side = 0
           end
+        end
+        if wall_side ~= 0 then
+          -- The height moved since the collider's leading edge reached the face
+          -- this draw (probe_ledge_lip's touch_rise and touch_fall): the share of
+          -- the horizontal step taken after the touch. Already touching, the
+          -- whole draw.
+          local from = prev_pos.x + dir * half_width
+          local moved = intended_x + dir * half_width - from
+          local before = moved * dir > 1e-6 and math.max(0, math.min(1, (hit.position.x - from) / moved)) or 0
+          self._wall_touch_dy = (self.pos.y - prev_pos.y) * (1 - before)
         end
         local wall_reason = (surface_kind == SurfaceClassifier.KINDS.CEILING) and "ceiling_face" or "blocking_surface"
         trace_climb(self, "wall_block reason=%s sample=%.2f hit=(%.1f,%.1f) foot_y=%.1f normal=(%.2f,%.2f) side=%d group=%s",
@@ -875,13 +1127,30 @@ local function resolve_corner_correction(self, prev_pos, wall_side)
   end
 end
 
+-- A ground ray that starts inside a solid misses it and reports the next
+-- rectangle's top, a seam inside the wall or floor, as ground. Cast back from
+-- just under the surface it found to its origin: a solid met on the way is one
+-- the ray started in.
+local function ray_started_in_solid(origin, hit)
+  local p = hit.position
+  return physics.raycast(sv(3, p.x, p.y - 0.5, 0), sv(4, origin.x, origin.y, 0), SOLID_GROUPS) ~= nil
+end
+
+-- Standing on another body ends a drop's pass of the platform he left (resolve_ground), and the
+-- shared window with it, so that every floor holds him again.
+local function land_after_drop(self, ctx)
+  if self._platform_drop_only and ctx.last_ground_id ~= self._platform_drop_only then
+    self._platform_drop_only = nil
+    require("mvtk.player.timers").clear_window(self, "_platform_drop_t")
+  end
+end
+
 local function resolve_ground(self, prev_pos)
   local ctx = self._bone_physics
   local half_height = (self.collider_half_height or 60)
   local half_width = (self.collider_half_width or 30)
   local snap_eps = ctx.snap_epsilon or 1.0
   local fallback_max = ctx.fallback_max or 1024
-  ctx.missed_ground_frames = ctx.missed_ground_frames or 0
   local vy = self.vy or 0
   local vx = self.vx or 0
   -- A vertical current can lift the player without changing swim velocity.
@@ -890,12 +1159,25 @@ local function resolve_ground(self, prev_pos)
   local was_grounded = self.grounded and true or false
   local max_snap_up = ctx.max_snap_up or 140
   local landing_snap_distance = ctx.landing_snap_distance or 0
-  local ignore_platform = (self._platform_drop_t or 0) > 0 or vy > 0.1 or current_rise
+  -- A drop through one chosen platform (player.script jump_press) passes that platform only,
+  -- until his collider is clear of its underside or he stands on another body (land_after_drop);
+  -- the shared window passed every platform for its time, a step below included, and could end
+  -- before he was through (Codex's second review of the movement fixes, findings 2 and 4).
+  local drop_only = self._platform_drop_only
+  -- Clear of it: his collider under its underside, or under its top by a thick platform's 128 px when
+  -- only the top is known (the platform he stood on, found by the ground probe). Not "was grounded":
+  -- the drop's own frame can still read the floor he is leaving.
+  local drop_floor = self._platform_drop_bottom or (self._platform_drop_top and self._platform_drop_top - 128)
+  if drop_only and drop_floor and self.pos.y + ColliderBounds.top(self) < drop_floor then
+    self._platform_drop_only, drop_only = nil, nil
+    require("mvtk.player.timers").clear_window(self, "_platform_drop_t")
+  end
+  local ignore_platform = ((self._platform_drop_t or 0) > 0 and not drop_only) or vy > 0.1 or current_rise
   local ground_group = nil
 
   local function filter_hit(hit)
     if not hit then return nil end
-    if ignore_platform and hit.group == PLATFORM then
+    if hit.group == PLATFORM and (ignore_platform or (drop_only and hit.id == drop_only)) then
       return nil
     end
     if not SurfaceClassifier.is_ground_collision(hit, ctx.max_slope_angle) then
@@ -926,9 +1208,15 @@ local function resolve_ground(self, prev_pos)
     end
   end
 
-  local best_ground_y, best_normal, best_hit
+  local best_ground_y, best_normal, best_hit, best_bone_offset
   local pos_y = self.pos.y
   local adjust = ctx.foot_floor_adjust or 0
+  -- Reuse the winning foot's calibrated root-to-bone distance during pose
+  -- gaps. The rays still have to find real terrain under the collider. A dash
+  -- or slide stops only the foot rays: the body still stands on its soles, so
+  -- the collider rays keep that distance instead of the waist box's.
+  local bone_offset = ColliderBounds.bone_feet(ctx) and ctx.ground_bone_offset
+  local fallback_offset = bone_offset or half_height
   local airborne_fall = not was_grounded and descending and math.max(0, prev_pos.y - pos_y) or 0
   local lift = ctx.foot_probe_lift or 12
   -- A fast fall can leave the normal origin below the crossed face. Start
@@ -936,7 +1224,7 @@ local function resolve_ground(self, prev_pos)
   local extra_lift = not ignore_platform and airborne_fall >= lift
     and airborne_fall + snap_eps - lift or 0
 
-  local function consider_ground_hit(hit, candidate_root)
+  local function consider_ground_hit(hit, candidate_root, foot_offset)
     if not hit then
       return
     end
@@ -945,6 +1233,7 @@ local function resolve_ground(self, prev_pos)
       best_ground_y = candidate_root
       best_normal = hit.normal
       best_hit = hit
+      best_bone_offset = foot_offset
       ground_group = hit.group or ground_group
     end
   end
@@ -958,9 +1247,9 @@ local function resolve_ground(self, prev_pos)
         if foot_pos then
           local origin = foot_pos + vmath.vector3(0, lift + extra_lift, 0)
           local hit = filter_hit(raycast_without_inverted(origin, origin - vmath.vector3(0, extend + extra_lift, 0), ctx.ground_groups))
-          if hit then
+          if hit and not ray_started_in_solid(origin, hit) then
             local candidate_root = hit.position.y + offset - adjust
-            consider_ground_hit(hit, candidate_root)
+            consider_ground_hit(hit, candidate_root, offset)
           end
         end
       end
@@ -969,15 +1258,16 @@ local function resolve_ground(self, prev_pos)
 
   if not best_ground_y then
     local extend = (ctx.ground_check or 64) + lift + math.max(0, -vy) * (ctx.descend_probe_mul or 0.03)
-    local foot_base_y = pos_y - half_height + adjust
+    local foot_base_y = pos_y - fallback_offset + adjust
+    local probe_y = math.max(foot_base_y, pos_y - half_height + adjust)
     local samples = ctx.foot_samples or DEFAULT_COLLIDER_FOOT_SAMPLES
     for _, sample in ipairs(samples) do
       local sample_x = self.pos.x + (sample * half_width)
-      local origin = sv(7, sample_x, foot_base_y + lift + extra_lift, 0)
+      local origin = sv(7, sample_x, probe_y + lift + extra_lift, 0)
       local target = sv(8, sample_x, (foot_base_y + lift) - extend, 0)
       local hit = filter_hit(raycast_without_inverted(origin, target, ctx.ground_groups))
-      if hit then
-        local candidate_root = hit.position.y + half_height - adjust
+      if hit and not ray_started_in_solid(origin, hit) then
+        local candidate_root = hit.position.y + fallback_offset - adjust
         consider_ground_hit(hit, candidate_root)
       end
     end
@@ -988,7 +1278,7 @@ local function resolve_ground(self, prev_pos)
     local max_snap_up = ctx.max_snap_up or 132
     local max_step_down = ctx.max_step_down or (half_height * 3)
     local surface_y = best_hit and best_hit.position and best_hit.position.y or (best_ground_y - half_height + adjust)
-    local bottom_y = self.pos.y - half_height + adjust
+    local bottom_y = self.pos.y - (best_bone_offset and half_height or fallback_offset) + adjust
     -- Calculate required snap based on horizontal movement to handle slopes properly
     -- For steep slopes, we need to snap up proportional to horizontal movement
     local moved_x = math.abs(self.pos.x - prev_pos.x)
@@ -1030,12 +1320,16 @@ local function resolve_ground(self, prev_pos)
       if vy < 0 then self.vy = 0 end
       dbg(self, "Grounded via feet ray: ground=%.2f pos=%.2f delta=%.2f", best_ground_y, self.pos.y, delta)
       stabilize_ground_y()
-      ctx.missed_ground_frames = 0
+      ctx.missed_ground_time = 0
+      if best_bone_offset then ctx.ground_bone_offset = best_bone_offset end
       ctx.last_ground_y = self.pos.y
       ctx.last_ground_x = self.pos.x
       ctx.last_ground_normal = best_normal
       ground_group = ground_group or (best_hit and best_hit.group)
       ctx.last_ground_group = ground_group
+      -- The body and height he stands on: a drop through a one-way passes that body only.
+      ctx.last_ground_id, ctx.last_ground_top = best_hit and best_hit.id, best_hit and best_hit.position.y
+      land_after_drop(self, ctx)
       return true, best_normal, best_hit and best_hit.position or nil, ground_group
     end
   end
@@ -1043,6 +1337,7 @@ local function resolve_ground(self, prev_pos)
   -- Fallback: cast from center (stair lookahead already handled above)
   local prev_root = prev_pos or self.pos
   local distance = half_height + (ctx.ground_check or 64) + math.abs(self.pos.y - prev_root.y) + math.max(0, -vy) * (ctx.descend_probe_mul or 0.03)
+  if bone_offset then distance = distance + math.max(0, bone_offset - adjust) end
   distance = math.min(distance, fallback_max)
   
   local best_fallback_y = nil
@@ -1054,16 +1349,16 @@ local function resolve_ground(self, prev_pos)
   local hit = filter_hit(raycast_without_inverted(origin, target_down, ctx.ground_groups))
 
   if hit then
-    local ground_y = hit.position.y + half_height - (ctx.foot_floor_adjust or 0)
+    local ground_y = hit.position.y + fallback_offset - adjust
     ground_y = ground_y + slope_lift_offset(hit.normal, ctx)
     best_fallback_y = ground_y
     best_fallback_normal = hit.normal
     best_fallback_hit = hit
-    ground_group = ground_group or hit.group
+    ground_group = (bone_offset and hit.group) or ground_group or hit.group
   end
   
   if best_fallback_hit then
-    local bottom_y = self.pos.y - half_height + (ctx.foot_floor_adjust or 0)
+    local bottom_y = self.pos.y - fallback_offset + adjust
     local ground_y = best_fallback_y
     local max_snap_up = ctx.max_snap_up or 132
     local delta = ground_y - self.pos.y
@@ -1072,8 +1367,12 @@ local function resolve_ground(self, prev_pos)
     local moved_x = math.abs(self.pos.x - prev_pos.x)
     local base_step = math.max(16, math.min(half_height * 0.35, 64))
     local trying_to_move = math.abs(vx) > 10
+    -- A slope's normal lift can put the bottom above the hit even when the
+    -- calibrated root is already at the right height within snap precision.
+    local follows_ground = was_grounded and descending and delta >= -base_step
+      and (delta < 0 or (bone_offset and delta <= snap_eps))
     if (bottom_y <= best_fallback_hit.position.y + landing_snap_distance and descending) or
-       (was_grounded and descending and delta < 0 and (-delta) <= base_step) or
+       follows_ground or
        (delta > 0 and delta <= max_snap_up and trying_to_move) then
 
       -- Apply same slope-aware snapping logic to fallback ray
@@ -1102,27 +1401,29 @@ local function resolve_ground(self, prev_pos)
       dbg(self, "Grounded via fallback ray: ground=%.2f pos=%.2f normal=(%.2f,%.2f) delta=%.2f",
         ground_y, self.pos.y, best_fallback_normal and best_fallback_normal.x or 0, best_fallback_normal and best_fallback_normal.y or 0, delta)
       stabilize_ground_y()
-      ctx.missed_ground_frames = 0
+      ctx.missed_ground_time = 0
       ctx.last_ground_y = self.pos.y
       ctx.last_ground_x = self.pos.x
       ctx.last_ground_normal = best_fallback_normal
       ctx.last_ground_group = ground_group
+      ctx.last_ground_id, ctx.last_ground_top = best_fallback_hit.id, best_fallback_hit.position.y
+      land_after_drop(self, ctx)
       return true, best_fallback_normal, best_fallback_hit.position, ground_group
     end
   end
-  ctx.missed_ground_frames = math.min((ctx.missed_ground_frames or 0) + 1, 30)
+  ctx.missed_ground_time = math.min((ctx.missed_ground_time or 0) + (self._ground_step_dt or GROUND_REFERENCE_STEP), 0.5)
 
   -- Bridge brief raycast misses with a cached ground plane to avoid oscillation/jitter.
   local near_cached_y = ctx.last_ground_y and math.abs((self.pos.y or 0) - ctx.last_ground_y) <= (snap_eps + 2.0)
   -- Do not reuse cached ground when moving upward; only allow during descent/idle
   local shallow_fall = descending and vy > -280
-  local allow_cached = ctx.last_ground_y and near_cached_y and shallow_fall and (ctx.missed_ground_frames or 0) <= 3
+  local allow_cached = ctx.last_ground_y and near_cached_y and shallow_fall and ctx.missed_ground_time <= GROUND_BRIDGE_LIMIT
 
   if allow_cached and not (ignore_platform and ctx.last_ground_group == PLATFORM) then
     self.pos.y = ctx.last_ground_y
     self.vy = math.min(self.vy or 0, 0)
     stabilize_ground_y()
-    dbg(self, "Grounded via cached plane: pos=%.2f (missed=%d)", self.pos.y, ctx.missed_ground_frames)
+    dbg(self, "Grounded via cached plane: pos=%.2f (missed=%.3f ms)", self.pos.y, ctx.missed_ground_time * 1000)
     return true, ctx.last_ground_normal, nil, ctx.last_ground_group
   end
 
@@ -1187,6 +1488,8 @@ local function resolve_swing_path(self, prev_pos, guard_corner_move, room_check)
   -- resolver on each chord so its wall and floor rays see the turn.
   local dest_x, dest_y, vx, vy = self.pos.x, self.pos.y, self.vx, self.vy
   local ground_bypass, ceiling_bypass = self.bypass_ground_frames, self.bypass_ceiling_frames
+  local ctx = self._bone_physics
+  local missed_before = ctx and ctx.missed_ground_time
   local origin = vmath.vector3(prev_pos)
   for _, point in ipairs(path) do
     self.pos.x, self.pos.y, self.vx, self.vy = point.x, point.y, point.vx, point.vy
@@ -1203,6 +1506,8 @@ local function resolve_swing_path(self, prev_pos, guard_corner_move, room_check)
       return collision
     end
     self.bypass_ground_frames, self.bypass_ceiling_frames = ground_bypass, ceiling_bypass
+    -- Each chord tests the same draw from its original miss-clock state.
+    if ctx then ctx.missed_ground_time = missed_before end
     origin.x, origin.y = self.pos.x, self.pos.y
   end
   self.pos.x, self.pos.y, self.vx, self.vy = dest_x, dest_y, vx, vy
@@ -1211,6 +1516,34 @@ local function resolve_swing_path(self, prev_pos, guard_corner_move, room_check)
   local collision = M.resolve(self, origin, guard_corner_move, room_check)
   collision.corner_room_refused = collision.corner_room_refused or not allowed
   return collision
+end
+
+-- A one-way platform stays open while the player passes up through it and for
+-- a moment after (one_way_platform.script). A jump or air dash that carries the
+-- soles above it can come down again inside that moment, and the open platform
+-- let the player fall through it. Once the soles are above the platform the
+-- pass is over: close it on the way down, once per descent. Ladders and
+-- drop-through keep their own passes.
+local END_PASS = hash("end_pass")
+
+local function end_passed_one_way(self, grounded)
+  local vy = self.vy or 0
+  if grounded or vy > 0 then self._one_way_pass_ended = nil; return end
+  local url, top = self._one_way, tonumber(self._one_way_bounds_top)
+  if not (url and top) or self._one_way_pass_ended == url or self._one_way_direction == "up"
+    or self._in_climb or (self._platform_drop_t or 0) > 0 or (self._one_way_ground_bypass_t or 0) > 0 then
+    return
+  end
+  local reach = self.collider_half_width or 30
+  local left, right = tonumber(self._one_way_bounds_left), tonumber(self._one_way_bounds_right)
+  if (left and self.pos.x < left - reach) or (right and self.pos.x > right + reach) then return end
+  local ctx = self._bone_physics
+  local soles = self.pos.y - ColliderBounds.stand(self) + ((ctx and ctx.foot_floor_adjust) or 0)
+  if soles < top then return end
+  local ok, exists = pcall(go.exists, url)
+  if not (ok and exists) then return end
+  self._one_way_pass_ended = url
+  msg.post(url, END_PASS, { other_id = go.get_id() })
 end
 
 function M.resolve(self, prev_pos, guard_corner_move, room_check, probe)
@@ -1228,7 +1561,8 @@ function M.resolve(self, prev_pos, guard_corner_move, room_check, probe)
   ensure_offsets(self)
 
   local previous_bypass = self.bypass_ground_frames
-  local previous_missed = ctx.missed_ground_frames
+  local previous_missed = ctx.missed_ground_time
+  local previous_bone_offset = ctx.ground_bone_offset
   local previous_no_ground = ctx.no_ground_frames
   local previous_steering = self._wall_jump_steering
 
@@ -1290,6 +1624,7 @@ function M.resolve(self, prev_pos, guard_corner_move, room_check, probe)
   else
     ctx.no_ground_frames = (ctx.no_ground_frames or 0) + 1
   end
+  if not probe then end_passed_one_way(self, grounded or stepped_up) end
 
   -- If we stepped up during horizontal resolution, we are definitely grounded
   if stepped_up then
@@ -1315,7 +1650,8 @@ function M.resolve(self, prev_pos, guard_corner_move, room_check, probe)
       -- as for an ordinary refusal, without carrying over tentative history.
       self.bypass_ground_frames = previous_bypass
       self._wall_jump_steering = previous_steering
-      ctx.missed_ground_frames = previous_missed
+      ctx.missed_ground_time = previous_missed
+      ctx.ground_bone_offset = previous_bone_offset
       ctx.no_ground_frames = previous_no_ground
       local collision = M.resolve(self, prev_pos)
       collision.corner_room_refused = true

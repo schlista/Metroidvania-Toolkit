@@ -11,16 +11,23 @@ local Geometry=require "mvtk.map.streaming.room_geometry"
 local Chests=require "mvtk.world.chest_state"
 local Walls=require "mvtk.world.wall_state"
 local Presence=require "mvtk.world.presence"
+local PresenceHold=require "mvtk.world.presence_hold"
 local Catalog=Util.require_config("developer.config.world_census_generated",{rooms={}})
 local Config=Util.require_config("developer.config.world_census",{})
 local Types=Util.require_config("developer.config.collectible_types",{})
+-- Gameplay services bundle the colour module. Its Records section reads the census.
+local COLORS_MODULE = "mvtk.game.world_colors"
 local M={}
 
-function M.entries(room)
+function M.entries(room, include_absent_enemies)
     local out={}
     for _,id in ipairs(Rooms.list_rooms()) do
         if room==nil or room==id then
-            for _,entry in ipairs((Catalog.rooms or {})[id] or {}) do out[#out+1]=entry end
+            for _,entry in ipairs((Catalog.rooms or {})[id] or {}) do
+                if include_absent_enemies or not entry.enemy_appearance or M.present(entry) then
+                    out[#out+1]=entry
+                end
+            end
         end
     end
     return out
@@ -49,6 +56,9 @@ function M.travel_points()
 end
 -- World-state presence (G8-09): blank conditions are always present.
 function M.present(entry)
+    if (entry.pickup_appearance or entry.enemy_appearance) and Rooms.is_room_loaded(entry.room)
+        and PresenceHold.placement_held(entry.room, entry.instance_id) then return false end
+    if entry.reveal_when and not Presence.present(entry.reveal_when, nil) then return false end
     local appear,remove=entry.appear_when,entry.remove_when
     if (appear==nil or appear=="") and (remove==nil or remove=="") then return true end
     return Presence.present(appear,remove)
@@ -56,6 +66,7 @@ end
 function M.state(entry)
     local kind,id=entry.kind,entry.id
     if kind=="item" then return Collectibles.is_collected(id)
+    elseif kind=="color_orb" then return Flags.has("color_orb_taken_"..entry.orb_key)
     elseif kind=="trial" then return Flags.has(entry.clear_flag and entry.clear_flag ~= "" and entry.clear_flag or "trial_cleared_"..id)
     elseif kind=="chest" then return Chests.is_opened(id)
     elseif kind=="lore" then return id~="" and Flags.has("collected_lore_"..id)
@@ -75,6 +86,7 @@ function M.state(entry)
 end
 local function category(entry)
     if entry.kind=="item" then return (Types[entry.type] or {}).category or "" end
+    if entry.kind=="color_orb" then return entry.channel end
     return entry.category or entry.kind
 end
 local function includes(set,key)
@@ -83,7 +95,14 @@ local function includes(set,key)
     return false
 end
 function M.counts(entry)
-    if Config.count_presence_gated~="always" and not M.present(entry) then return false end
+    if Config.count_presence_gated~="always" then
+        if entry.pickup_appearance then
+            if Presence.holds(entry.remove_when)==true then return false end
+        elseif entry.reveal_when then
+            -- An orb's own reveal gates its map icon and trigger, not its total.
+            if not Presence.present(entry.appear_when,entry.remove_when) then return false end
+        elseif not M.present(entry) then return false end
+    end
     if entry.kind=="item" then
         local def=Types[entry.type] or {}
         if def.count_in_census==false then return false end
@@ -95,6 +114,7 @@ function M.counts(entry)
     end
     if entry.kind=="chest" then return entry.single_use~=false end
     if entry.kind=="lore" then return entry.id~="" end
+    if entry.kind=="color_orb" then return require(COLORS_MODULE).enabled() end
     return entry.kind=="secret" or entry.kind=="boss"
 end
 local function matches(entry,filter)
@@ -112,8 +132,13 @@ local function matches(entry,filter)
 end
 function M.totals(filter)
     local out={found=0,total=0,by_kind={},by_category={},by_room={},by_region={}}
+    local counted_orbs = {}
     for _,entry in ipairs(M.entries()) do
-        if matches(entry,filter) and M.counts(entry) then
+        local orb = entry.kind == "color_orb" and entry.orb_key
+        if not counted_orbs[orb] and matches(entry,filter) and M.counts(entry) then
+            -- Alternate placements share one saved pickup. Attribute it to
+            -- the first counted placement that matches this query.
+            if orb then counted_orbs[orb] = true end
             local found=M.state(entry) and 1 or 0
             out.total=out.total+1;out.found=out.found+found
             local room=Rooms.get_room_data(entry.room) or {}
@@ -128,7 +153,7 @@ function M.totals(filter)
     return out
 end
 -- Presence covers flags and inventory events, so item-gated objects refresh too.
-function M.revision() return Presence.revision()+Discovery.revision() end
+function M.revision() return Presence.revision()+Discovery.revision()+PresenceHold.revision() end
 -- The prepared catalog, read-only. It is fixed once loaded: with the layout it is
 -- all entries() depends on, so layout caches key on it instead of revision().
 function M.catalog() return Catalog end

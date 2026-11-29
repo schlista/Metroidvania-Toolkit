@@ -258,6 +258,7 @@ local BUILD_TIME_SKIP_SPAWN_TYPES = {
     "boss_weak_point",
     "enemy",
     "collectible",
+    "color_orb",
     "chest",
     "ability",
     "lore_item",
@@ -329,7 +330,7 @@ local BUILD_TIME_SKIP_SPAWN_TYPES = {
 }
 -- END GENERATED: object_ownership skip_types
 
-local function build_tiled_loader_props(room_id)
+local function build_tiled_loader_props(room_id, has_color_orb)
     local props = {
         text_prop("room_id", room_id),
         -- BEGIN GENERATED: object_ownership name_types
@@ -340,7 +341,10 @@ local function build_tiled_loader_props(room_id)
         bool_prop("auto_setup_parallax", false, true),
     }
     for _, obj_type in ipairs(BUILD_TIME_SKIP_SPAWN_TYPES) do
-        props[#props + 1] = bool_prop("skip_spawn_" .. obj_type, true, false)
+        -- The orb is baked-only. Keep rooms without orbs byte-identical.
+        if obj_type ~= "color_orb" or has_color_orb then
+            props[#props + 1] = bool_prop("skip_spawn_" .. obj_type, true, false)
+        end
     end
     return props
 end

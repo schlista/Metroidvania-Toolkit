@@ -14,7 +14,10 @@ local function print(...)  -- luacheck: ignore 121
     end
 end
 
-local FlagsOk, Flags = pcall(require, "mvtk.core.flags")
+local FLAGS_MODULE = "mvtk.core.flags"
+local loaded_flags
+-- The ability payload remains authoritative until its flag store is available.
+local pending_flags
 
 -- Force require abilities.lua so Defold compiles it into the bundle
 -- Using direct require to ensure the dependency is tracked
@@ -249,13 +252,36 @@ local function notify(event, ability_id)
     end
 end
 
-local function sync_flag(ability_id, unlocked)
-    if not (FlagsOk and Flags and ability_id) then return end
-    local name = normalize_ability_id(ability_id) or tostring(ability_id)
+local function write_flag(Flags, name, unlocked)
     if unlocked then
         Flags.set(name, true)
     else
         Flags.clear(name)
+    end
+end
+
+local function flag_store()
+    if not loaded_flags then
+        local ok, store = pcall(require, FLAGS_MODULE)
+        if ok and type(store) == "table" and store.set and store.clear then
+            loaded_flags = store
+            local pending = pending_flags
+            pending_flags = nil
+            for name, unlocked in pairs(pending or {}) do write_flag(store, name, unlocked) end
+        end
+    end
+    return loaded_flags
+end
+
+local function sync_flag(ability_id, unlocked)
+    if not ability_id then return end
+    local Flags = loaded_flags or flag_store()
+    local name = normalize_ability_id(ability_id) or tostring(ability_id)
+    if Flags then
+        write_flag(Flags, name, unlocked)
+    else
+        pending_flags = pending_flags or {}
+        pending_flags[name] = unlocked
     end
 end
 
@@ -289,6 +315,7 @@ local function mark_initialized()
 end
 
 local function reset_state()
+    pending_flags = nil
     player_abilities = {}
     ability_cooldowns = {}
 end
@@ -431,6 +458,8 @@ end
 local function ensure_init()
     if not initialized then
         M.init(1)
+    elseif pending_flags then
+        flag_store()
     end
 end
 
@@ -737,10 +766,6 @@ function M.force_unlock_ability(ability_id)
 end
 
 local function register_with_checkpoint()
-    local ok, Checkpoint = pcall(require, "mvtk.core.checkpoint")
-    if not ok or not Checkpoint or not Checkpoint.register_provider then
-        return
-    end
     -- A restore that carries no `abilities` payload (a save written before a
     -- pickup, a legacy slot, a defaults restore) wipes every runtime unlock.
     -- ProgressionManager still holds the authoritative list in that case, so
@@ -756,7 +781,7 @@ local function register_with_checkpoint()
         end
     end
 
-    Checkpoint.register_provider("abilities", {
+    Util.register_checkpoint_provider("abilities", {
         capture = function()
             return M.get_save_data()
         end,

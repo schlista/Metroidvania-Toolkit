@@ -39,7 +39,8 @@ local function update_state(self)
         return
     end
 
-    local phase, active, locked = EncounterPhase.resolve({arena_id = self.arena_id_str})
+    -- The arena's physical seal takes effect on entry, even during an intro.
+    local phase, active, locked = EncounterPhase.resolve({arena_id = self.arena_id_str, allow_during_intro = true})
     local enabled = active
     if self.enabled_when_locked then
         enabled = locked

@@ -25,24 +25,32 @@ local function start_zone(boss, pattern, instance, settings, center, color)
     local size = circle and settings.radius or settings.width * 0.5
     local half_height = not circle and settings.height * 0.5
     local tick = 1
+    local pending, spent
+    local function check(active)
+        active.next_player_hit_at = nil
+        local body, _, refused = C.hit_body(active, overlaps, shape, center, size, half_height)
+        pending = refused
+        if not body then return end
+        local kx, ky = C.radial_knockback(center, body, knockback)
+        local payload = C.build_payload(boss, pattern, damage, kx, ky)
+        payload.status_id = settings.status
+        payload.status_duration = settings.status_duration
+        payload.source_attack = pattern._attack_name or "zone"
+        C.post_damage(payload)
+    end
     C.active_frames(zone, settings.duration, function(active, time)
         local hit_time = time / settings.tick + 1e-9
         if tick == 1 and tick <= hit_time then C.effect_look(effect, "active") end
         -- Allow an exact endpoint tick even when accumulated frame time has
         -- a little floating-point drift.
+        if pending and tick > hit_time then check(active) end
         while tick <= hit_time do
             tick = tick + 1
-            active.next_player_hit_at = nil
-            local body = C.hit_body(active, overlaps, shape, center, size, half_height)
-            if body then
-                local kx, ky = C.radial_knockback(center, body, knockback)
-                local payload = C.build_payload(boss, pattern, damage, kx, ky)
-                payload.status_id = settings.status
-                payload.status_duration = settings.status_duration
-                payload.source_attack = pattern._attack_name or "zone"
-                C.post_damage(payload)
-            end
-            if tick == last_tick + 1 then C.effect_look(effect, "spent", settings.duration - time) end
+            check(active)
+        end
+        if tick == last_tick + 1 and tick > 1 and not pending and not spent then
+            spent = true
+            C.effect_look(effect, "spent", settings.duration - time)
         end
         if time >= settings.duration then
             if last_tick == 1 then

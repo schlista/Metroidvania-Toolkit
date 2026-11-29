@@ -12,14 +12,19 @@ function M.configure(opts)
   Util = opts.Util or Util
 end
 
+function M.is_swimming(self)
+  return self._in_water and self._swim_gate_ok == true
+end
+
 -- Build directional intent without consuming input (Up still belongs to ladders).
 -- Ability availability/payment stays with the caller; this only reads authored input.
-function M.attack_intent(self, input, cfg, charge_t, charge_ready)
+function M.attack_intent(self, input, cfg, charge_t, charge_ready, swim_attacks)
   input, cfg = input or {}, cfg or {}
   local ds, ca = ACTIONS.down_strike or {}, ACTIONS.charge_attack or {}
   local grounded = self.grounded and true or false
+  local swimming = M.is_swimming(self)
   local y = input.move_y or 0
-  local down = ds.enabled and not grounded and y <= -(ds.require_down_threshold or 0.6)
+  local down = ds.enabled and (not grounded or swim_attacks) and y <= -(ds.require_down_threshold or 0.6)
   local aim = cfg.aim or {}
   local facing = (self.facing or 1) >= 0 and 1 or -1
   local direction
@@ -27,7 +32,7 @@ function M.attack_intent(self, input, cfg, charge_t, charge_ready)
   if aim.mode ~= "facing" then
     direction = require("mvtk.core.direction8").quantize(input.move_x, y, {
       mode = aim.mode or "eight", deadzone = aim.deadzone or 0.5,
-      allow_down = not grounded or aim.allow_down_grounded == true,
+      allow_down = not grounded or swim_attacks or aim.allow_down_grounded == true,
     })
   end
   if charge_ready == nil and charge_t == nil and (self._light_hold_t or 0) > 0
@@ -39,8 +44,11 @@ function M.attack_intent(self, input, cfg, charge_t, charge_ready)
   end
   return {
     grounded = grounded,
+    swimming = swimming,
+    counter_window = swim_attacks and self._combat and self._combat.counter_window_t > 0 or nil,
     want_down_strike = down and true or false,
-    want_charged = ca.enabled and grounded and charge_ready or false,
+    want_charged = ca.enabled and charge_ready
+      and (swim_attacks and charge_t ~= nil or not swim_attacks and grounded) or false,
     want_up = (cfg.features or {}).up_attacks ~= false
       and y >= ((cfg.directional or {}).up_threshold or 0.6) and not down,
     aim_x = direction and direction.x or facing,

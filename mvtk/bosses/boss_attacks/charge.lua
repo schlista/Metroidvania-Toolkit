@@ -66,6 +66,7 @@ local function damage_player(boss, ctx, count)
         ctx.knockback_y
     )
     for _ = 1, count do C.post_damage(payload) end
+    require("mvtk.bosses.boss_contact").mark_moving_hit(boss)
     C.print(string.format("[BOSS_ATTACKS] Charge hit player for %d damage", ctx.damage))
 end
 
@@ -124,7 +125,7 @@ function M.execute(boss, pattern, instance)
         and ((boss._attack_facing_locked >= 0) and 1 or -1)
         or horizontal_facing(boss, pos, player_pos)
     local dash_distance = AttackScale.charge_distance(pattern)
-    local base_speed = math.max(1, tonumber(pattern.dash_speed) or C.Defaults.chase_speed or 300)
+    local base_speed = math.max(1, tonumber(pattern.dash_speed) or AttackScale.attack_value(pattern, "chase_speed", C.Defaults.chase_speed) or 300)
     local dash_speed = base_speed * phase_speed_multiplier(boss)
     local arena = BossArena and BossArena.get_active_arena and BossArena.get_active_arena()
     local target_x = IndicatorGeometry.charge_target(pos.x, pos.x + facing * dash_distance, pattern, arena, EPSILON, boss)
@@ -144,8 +145,8 @@ function M.execute(boss, pattern, instance)
         hit_schedule = {},
         grounded_charge = Locomotion.active(boss),
         damage = (pattern.damage or C.Defaults.default_melee_damage) * C.damage_mult(boss),
-        knockback = pattern.knockback or C.Defaults.default_melee_knockback_x,
-        knockback_y = pattern.knockback_y or C.Defaults.default_melee_knockback_y,
+        knockback = pattern.knockback or AttackScale.attack_value(pattern, "default_melee_knockback_x", C.Defaults.default_melee_knockback_x),
+        knockback_y = pattern.knockback_y or AttackScale.attack_value(pattern, "default_melee_knockback_y", C.Defaults.default_melee_knockback_y),
         -- The horizontal extent prevents a fast charge from tunnelling through
         -- the player's hurtbox. The vertical extent is intentionally low: get
         -- above this lane and the cactus passes safely underneath.

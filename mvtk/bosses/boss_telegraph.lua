@@ -125,7 +125,8 @@ local function prepare_stationary(boss, pattern, settings, origin)
             local rect = boss._confine_rect or Confinement.resolve_rect(boss.config)
             local hw, hh, feet = Confinement.half_extents(boss.config, boss)
             local player = M.player_target()
-            cue.center = Confinement.anchor(rect, settings.anchor, pos, player, hw, hh, feet, Confinement.floor_min(boss))
+            cue.center = Confinement.anchor(rect, settings.anchor, pos, player, hw, hh, feet,
+                Confinement.floor_min(boss), AttackScale.attack_value(pattern, "behind_player_distance"))
         else
             cue.center = pos
         end
@@ -213,7 +214,8 @@ local function retarget_moving(cue, settings, player, decision)
         local landing_x, _, y = M.dive_landing(cue, x, player, settings)
         if y then M.move_landing(cue, landing_x, y) end
     else
-        local target = Confinement.anchor(rect, settings.target or settings.anchor, origin, player, hw, hh, feet, floor_min)
+        local target = Confinement.anchor(rect, settings.target or settings.anchor, origin, player, hw, hh, feet,
+            floor_min, AttackScale.attack_value(cue.pattern, "behind_player_distance"))
         if target then
             return moving_destination(cue, target.x, kind == "leap" and origin.y or target.y, settings, decision)
         end
@@ -290,8 +292,8 @@ local function telegraph_geometry(pattern)
         return half_w * 2, half_h * 2, offset, "line"
     end
     local size = pattern.telegraph_size or {}
-    return size.x or pattern.range or 80,
-        size.y or pattern.width or 40,
+    return size.x or pattern.range or AttackScale.attack_value(pattern, "default_telegraph_width", 80),
+        size.y or pattern.width or AttackScale.attack_value(pattern, "default_telegraph_height", 40),
         pattern.telegraph_offset or 0,
         pattern.telegraph_shape or "line"
 end
@@ -330,10 +332,10 @@ local function body()
     return published and published()
 end
 
-local function area_visual(origin, options, radius)
+local function area_visual(origin, options, radius, pattern)
     local y, height = origin.y, radius * 2
     if options.ground_only then
-        y, height = Indicator.floor_band(y, Indicator.clearance(options))
+        y, height = Indicator.floor_band(y, Indicator.clearance(options, pattern))
     end
     return vmath.vector3(origin.x, y, (origin.z or 0) + 0.05),
         radius * 2, height, options.ground_only and "box" or "circle"
@@ -354,15 +356,18 @@ local function legacy_visual(boss, pattern, pos)
             if not y then return end
             center = vmath.vector3(center.x, y, center.z)
         end
-        return area_visual(center, area, area.radius or Defaults.default_aoe_radius)
+        return area_visual(center, area, area.radius
+            or AttackScale.attack_value(pattern, "default_aoe_radius", Defaults.default_aoe_radius), pattern)
     elseif pattern.type == "mine" then
         local mine = pattern.mine or {}
         local center = Indicator.area_origin(pos, {target = mine.position}, Preview)
-        return area_visual(center, mine, mine.radius or Defaults.default_mine_radius or 48)
+        return area_visual(center, mine, mine.radius
+            or AttackScale.attack_value(pattern, "default_mine_radius", Defaults.default_mine_radius or 48), pattern)
     elseif pattern.type == "wave" then
         local wave = pattern.wave or {}
-        local step = wave.radius_step or Defaults.default_wave_radius_step or 80
-        local inner, radius = Indicator.wave_band(step, wave.thickness or 40, 1)
+        local step = wave.radius_step
+            or AttackScale.attack_value(pattern, "default_wave_radius_step", Defaults.default_wave_radius_step or 80)
+        local inner, radius = Indicator.wave_band(step, wave.thickness or AttackScale.attack_value(pattern, "default_wave_thickness", 40), 1)
         return vmath.vector3(pos.x, y, (pos.z or 0) + 0.05), radius * 2, radius * 2,
             inner > 0 and "ring" or "circle"
     elseif pattern.type == "charge" then
@@ -461,7 +466,7 @@ end
 function M.lock_area(boss, pattern, instance, position, radius, options)
     local handle = M.lock_indicator(boss, pattern, instance)
     if not handle then return end
-    place_locked(handle, instance, area_visual(position, options, radius))
+    place_locked(handle, instance, area_visual(position, options, radius, pattern))
     return handle
 end
 

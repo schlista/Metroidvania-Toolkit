@@ -292,7 +292,7 @@ end
 -- @param phase_index Index of phase to transition to
 function M:transition_to_phase(phase_index, elapsed)
     if self.retired then return end
-    if Pause.get() then
+    if Pause.get() or require("mvtk.bosses.boss_intro").blocks(self.boss.boss_data) then
         self.pending_phases = self.pending_phases or {}
         self.pending_phases[#self.pending_phases + 1] = phase_index
         return
@@ -345,6 +345,8 @@ function M:transition_to_phase(phase_index, elapsed)
     -- Execute transition
     if new_phase.transition then
         self:execute_transition(new_phase.transition, phase_index)
+    else
+        require("mvtk.bosses.boss_cues").event(self.boss, "phase_change")
     end
 
     -- Every phase change synchronizes the authored arena mechanics, even
@@ -413,7 +415,7 @@ function M:execute_transition(transition, phase_index)
         self.boss.state_machine:change_state("transitioning", {
             -- The completion callback releases the state. Disable the state
             -- machine's standalone timeout for controller-owned transitions.
-            transition = { duration = math.huge, animation = transition.animation },
+            transition = { duration = math.huge, animation = transition.animation, cues = transition.cues },
             target_phase = phase_index,
         })
     end

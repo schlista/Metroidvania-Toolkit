@@ -18,6 +18,17 @@ return {
     -- Alpha is always opaque so scenes cannot draw into the bars.
     -- Black is the default; for dark grey, use r = 0.08, g = 0.08, b = 0.08.
     letterbox_color = { r = 0, g = 0, b = 0 },
+    frame_rate = {
+        -- Starting limit in frames per second for players without a saved
+        -- choice. Use 0 for Screen (the project's display pacing).
+        default = 0,
+        -- Show Frame rate limit in Settings > Display. Hiding the row keeps
+        -- any saved player choice in effect.
+        player_choice = true,
+        -- Offer Screen and these whole-number limits in this order. On a
+        -- known display, the menu omits limits above its refresh rate.
+        choices = { 0, 30, 60, 120, 144, 240 },
+    },
     -- World picture only: HUD, menus, masks, overlays and bars stay sharp.
     -- Neutral values bypass the target and extra draw entirely.
     post = {

@@ -12,14 +12,40 @@ local function config(self)
     return self._cfg.compact_form or {}
 end
 
+-- A hero with bone physics stands on his foot bones and has no compact
+-- collider: his posture lowers his head to the compact share of his standing
+-- height (collider_bounds), and his body hurtbox shrinks to the same span.
+local function bone_feet(self)
+    return require("mvtk.player.collider_bounds").bone_feet(self._bone_physics)
+end
+
+local BODY_POSTURE = hash("set_body_posture")
+local function body_posture(self, compact)
+    if not self._spine_physics_active then return end
+    local ok, id = pcall(go.get_id, "body_hurtbox")
+    if not (ok and id) then return end
+    local message = {}
+    if compact then
+        local bounds = require "mvtk.player.collider_bounds"
+        local bottom, top = bounds.bottom(self), bounds.top(self)
+        -- The standing hurtbox clears the floor the same way: start a tenth up.
+        local low = bottom + (top - bottom) * 0.1
+        message.height, message.center = top - low, (top + low) * 0.5
+    end
+    pcall(msg.post, msg.url(nil, id, "bone_collider"), BODY_POSTURE, message)
+end
+
 local function swap(self, compact)
     local Util = require "mvtk.core.util"
+    if bone_feet(self) then return body_posture(self, compact) end
     if not Util.component_exists("#co_compact", "mass") then return end
     Util.post_component_enabled("#co", not compact)
     Util.post_component_enabled("#co_compact", compact)
 end
 
 local function apply_body(self, saved)
+    -- Bone feet keep the collider and the foot calibration; the posture lowers the head.
+    if bone_feet(self) then return end
     self.collider_half_width = saved.width
     self.collider_half_height = saved.height - saved.reduction
     self.foot_floor_adjust = saved.foot - saved.reduction
@@ -46,9 +72,9 @@ function M.enter(self)
         or self._ledge_kinematic or self._ledge_hanging or self._room_arrival
         or self._attack or (self._combat and self._combat.current) or self._block_grab
         or not self._ability_can_use or not self._ability_can_use("compact_form") then return false end
-    if self._spine_physics_active or not require("mvtk.core.util").component_exists("#co_compact", "mass") then
+    if not bone_feet(self) and not require("mvtk.core.util").component_exists("#co_compact", "mass") then
         if not s.warned then
-            print("[COMPACT_FORM] Requires a compact collider and collider-only player physics")
+            print("[COMPACT_FORM] Requires the generated compact collider or bone physics")
             s.warned = true
         end
         return false
@@ -83,6 +109,7 @@ end
 function M.has_headroom(self)
     local s = state(self)
     if not self._compact_active or not s or not s.body then return true end
+    if bone_feet(self) then return require("mvtk.player.collider_bounds").has_standing_headroom(self) end
     local saved = s.body
     local bounds = require "mvtk.player.collider_bounds"
     local compact_head = bounds.top(self, "#co_compact")
@@ -110,10 +137,12 @@ function M.stand(self, force)
     if not self._compact_active then return true end
     if not force and not M.has_headroom(self) then return false end
     local saved = s.body
-    self.collider_half_width, self.collider_half_height = saved.width, saved.height
-    self.foot_floor_adjust, self._wall_half_width = saved.foot, saved.width
-    if self._bone_physics then
-        self._bone_physics.foot_floor_adjust, self._bone_physics.head_offset = saved.ctx_foot, saved.head
+    if saved and not bone_feet(self) then
+        self.collider_half_width, self.collider_half_height = saved.width, saved.height
+        self.foot_floor_adjust, self._wall_half_width = saved.foot, saved.width
+        if self._bone_physics then
+            self._bone_physics.foot_floor_adjust, self._bone_physics.head_offset = saved.ctx_foot, saved.head
+        end
     end
     self._compact_active, self._compact_mode_text = nil, nil
     self._compact_roll_exit = nil

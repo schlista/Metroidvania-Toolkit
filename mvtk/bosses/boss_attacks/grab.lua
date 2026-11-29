@@ -4,6 +4,7 @@
 -- knockback. No-op on miss.
 -- @module boss_attacks.grab
 
+local AttackScale = require "mvtk.bosses.attack_scale"
 local C = require "mvtk.bosses.boss_attacks.common"
 local Indicator = require "mvtk.bosses.indicator_geometry"
 
@@ -22,8 +23,8 @@ function M.execute(boss, pattern, instance)
         or C.Defaults.default_grab_duration
     local throw_kb = grab.throw_knockback
         or (boss.boss_data and boss.boss_data.grab_throw_knockback)
-        or C.Defaults.default_grab_throw_kb
-    local throw_ky = grab.throw_knockback_y or C.Defaults.default_melee_knockback_y
+        or AttackScale.attack_value(pattern, "default_grab_throw_kb", C.Defaults.default_grab_throw_kb)
+    local throw_ky = grab.throw_knockback_y or AttackScale.attack_value(pattern, "default_melee_knockback_y", C.Defaults.default_melee_knockback_y)
 
     local hitbox_pos = vmath.vector3(pos.x + reach * 0.5 * boss.facing, pos.y, pos.z)
     local function overlaps(body)

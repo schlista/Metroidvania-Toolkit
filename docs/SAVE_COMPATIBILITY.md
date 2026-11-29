@@ -3,8 +3,18 @@
 Fast-travel save points now use the same global authored id space as stations,
 without a room prefix. Blank save ids and blank names bake the instance id.
 Existing save-point travel unlocks use the old ids: **start a new save** after
-this toolkit update. The fast_travel provider remains version 2 with the same
-payload; there is no save migration.
+an update from a build that used room-prefixed save-point ids. Version 0.2.0
+already uses the global ids. The fast_travel provider remains version 2 with
+the same payload and no save migration.
+
+A save made with version 0.2.0 continues on 0.3.0. A 0.2.0 project was updated
+with its own configuration files and rooms kept, and a slot saved by 0.2.0 was
+continued in the game: the player returned to the save point with that save's
+items, flags and play time, and saving again worked. A headless test loads
+every saved part of a 0.2.0 checkpoint the same way, including abilities,
+currency, visited rooms, a boss defeat and an unlocked save point. Keep the game ID
+in `developer/config/persistence_settings.lua` and the IDs of the rooms and
+objects your saves refer to. You do not need to start a new save.
 
 In Defold, open **Project ▸ Game Settings… ▸ Game**. **Game name** is the display
 title in `game.project`. The first **Prepare & Check** (or Game Settings Save)
@@ -222,6 +232,26 @@ successful saves rotate `<slot>_backup`. Unversioned preferences are preserved
 in `mvtk_settings_pre_upgrade_v0`. Backup failures block the corresponding
 operation. Future/foreign saves never trigger fallback restoration; the slot
 screen reports them unavailable and does not launch a fresh game over them.
+
+## Colour restoration and boss entrances
+
+Colour levels are stored per save slot. The version 1 `world_colors` provider
+keeps positive levels by channel ID. A slot from before colour restoration
+starts at level zero. The Flags provider also stores which Color Orbs were
+collected and reflects the configured channel levels in their matching
+`color_<channel>` and `color_<channel>_<level>` flags. Keep channel and orb IDs
+stable. With colour restoration off, loading a slot that has no saved colour
+levels preserves existing game flags with those names.
+
+A configured first-attempt boss entrance can save a flag for that placed
+boss. An older slot has no entrance flag, so an eligible encounter can play
+the entrance on its first attempt. Boss defeat flags and progress retain
+their existing format. Both features use the existing checkpoint format
+without a new save migration.
+
+The player's frame rate limit is stored separately in their existing
+preferences. An absent choice follows the project's display settings. With no
+frame rate settings in the project, the game keeps its existing display pacing.
 
 ## Save slot summaries
 
@@ -551,6 +581,8 @@ containers) plus healing bonus charges; spent charges and quick-item selection
 reset. Carried ledger sources remain idempotent: collecting them again adds no
 bonus. Stored provider versions remain attached to carried entries and the
 normal reapply path restores the legacy inventory/progression mirrors.
+`carry.colors` optionally keeps restored colour levels and rebuilds their
+flag mirrors. It defaults to false. Collected-orb flags reset either way.
 
 Everything else resets: checkpoint position and health, discovery, bosses and
 permanent enemy defeats, doors, gates, travel, elevators, death drops, shops,

@@ -11,7 +11,9 @@
 -- loot_mult: currency from defeated enemies and bosses, rounded per drop;
 --   other pickups and item counts are unchanged.
 -- A per-enemy Tiled Difficulty Override stacks underneath the chosen profile:
---   a hard enemy on Hard has 1.25 x 1.25 health. Health applies at spawn time.
+--   it scales that enemy's contact, attacks and combat-death hits before the
+--   player profile applies. A hard enemy on Hard has 1.2 x 1.2 damage and
+--   1.25 x 1.25 health. Health applies at spawn time.
 -- Entries here become the Enemy difficulty dropdown after Project > Prepare & Check;
 -- reopen the project in Tiled to see added profiles.
 

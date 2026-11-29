@@ -391,6 +391,7 @@ hr { height: 1px; margin: 2.4rem 0; border: 0; background: var(--line); }
 <li class="toc-level-3"><a href="#add-an-upgrade-station" data-title="add an upgrade station">Add an upgrade station</a></li>
 <li class="toc-level-3"><a href="#add-a-bank" data-title="add a bank">Add a bank</a></li>
 <li class="toc-level-3"><a href="#add-an-offering-altar" data-title="add an offering altar">Add an offering altar</a></li>
+<li class="toc-level-3"><a href="#colour-rewards" data-title="colour rewards">Colour rewards</a></li>
 <li class="toc-level-3"><a href="#add-a-skill-trainer" data-title="add a skill trainer">Add a skill trainer</a></li>
 <li class="toc-level-3"><a href="#return-with-a-warp-statue" data-title="return with a warp statue">Return with a Warp Statue</a></li>
 <li class="toc-level-3"><a href="#fast-travel-stations" data-title="fast travel stations">Fast travel stations</a></li>
@@ -426,7 +427,7 @@ hr { height: 1px; margin: 2.4rem 0; border: 0; background: var(--line); }
 <li class="toc-level-3"><a href="#abilities-1" data-title="abilities — 1">Abilities — 1</a></li>
 <li class="toc-level-3"><a href="#audio-visual-4" data-title="audio/visual — 4">Audio/visual — 4</a></li>
 <li class="toc-level-3"><a href="#bosses-7" data-title="bosses — 7">Bosses — 7</a></li>
-<li class="toc-level-3"><a href="#collectibles-5" data-title="collectibles — 5">Collectibles — 5</a></li>
+<li class="toc-level-3"><a href="#collectibles-6" data-title="collectibles — 6">Collectibles — 6</a></li>
 <li class="toc-level-3"><a href="#author-encounter-rectangles-and-wave-points" data-title="author encounter rectangles and wave points">Author encounter rectangles and wave points</a></li>
 <li class="toc-level-3"><a href="#build-a-combat-trial" data-title="build a combat trial">Build a combat trial</a></li>
 <li class="toc-level-3"><a href="#enemies-3" data-title="enemies — 3">Enemies — 3</a></li>
@@ -495,6 +496,7 @@ hr { height: 1px; margin: 2.4rem 0; border: 0; background: var(--line); }
 <li class="toc-level-3"><a href="#status-effects-on-the-player" data-title="status effects on the player">Status effects on the player</a></li>
 <li class="toc-level-3"><a href="#turn-on-leveling" data-title="turn on leveling">Turn on leveling</a></li>
 <li class="toc-level-3"><a href="#power-ups" data-title="power-ups">Power-ups</a></li>
+<li class="toc-level-3"><a href="#colour-restoration" data-title="colour restoration">Colour restoration</a></li>
 <li class="toc-level-3"><a href="#save-slot-cards-copy-and-delete" data-title="save slot cards, copy and delete">Save slot cards, copy and delete</a></li>
 <li class="toc-level-3"><a href="#offer-new-game" data-title="offer new game+">Offer New Game+</a></li>
 <li class="toc-level-3"><a href="#add-extras" data-title="add extras">Add extras</a></li>
@@ -637,6 +639,10 @@ hr { height: 1px; margin: 2.4rem 0; border: 0; background: var(--line); }
 <tr>
 <td>Offer equipment, character growth and power-ups</td>
 <td><a href="#weapons">Weapons</a>, <a href="#crafting">crafting</a>, <a href="#charms">charms</a>, <a href="#random-equipment-drops">random drops</a>, <a href="#turn-on-leveling">leveling</a>, <a href="#power-ups">power-ups</a></td>
+</tr>
+<tr>
+<td>Restore a grey world through exploration</td>
+<td><a href="#colour-restoration">Colour restoration</a></td>
 </tr>
 <tr>
 <td>Give players quests and a current goal</td>
@@ -1367,9 +1373,23 @@ Published world layout used by Play Game</code></pre></div>
 <p>The header counts settings that differ from defaults and unsaved changes. Close with an unsaved draft offers <strong>Discard</strong> or <strong>Keep editing</strong>. Keep editing retains the draft and reopens on Player. Import, preview and line-editor actions also return to Player; this is a native tab-selection limitation.</p>
 <p><strong>Game name and ID:</strong> on the <strong>Game</strong> tab, give the game its own name. Save writes it into <code>game.project</code>. A toolkit placeholder name shows a warning on the field without blocking Save. The first <strong>Prepare &amp; Check</strong> (or Save) quietly assigns a permanent ID, shown in the read-only <strong>Game ID</strong> row. Renaming the title keeps the ID and Continue data. For a project copy intended as a different game, clear <code>game_id</code> in the copy&#x27;s <code>developer/config/persistence_settings.lua</code>, then run <strong>Prepare &amp; Check</strong> once. The window does not copy older player data or import machine-local authoring settings; beta saves are disposable. <a href="SAVE_COMPATIBILITY.md">Compatibility details</a>.</p>
 <p>Game Settings publishes the commented <code>developer/config/creator_settings.lua</code>. Player, starting-ability and combat configuration files remain the authored baseline. Published overrides travel with the project and exported game. Player preferences and save-slot progress remain separate; change player preferences through Settings in the game&#x27;s pause menu.</p>
+<p><strong>World scale</strong> applies to preset enemy and boss distances and speeds. Values entered on placed objects are already in world pixels.</p>
+<ol>
+<li>Open <strong>Project ▸ Game Settings… ▸ Enemies and elements ▸ Enemies</strong>.</li>
+<li>Set <strong>World scale</strong> to <strong>0</strong> to use the imported tile height divided by the reference height (64 px by default), or enter a positive multiplier. A 128 px tile height gives <strong>2</strong> with the default reference.</li>
+<li>Click <strong>Save and Prepare &amp; Check</strong> to publish the setting.</li>
+<li>Choose <strong>Project ▸ Build</strong>.</li>
+</ol>
 <p>On <strong>Game</strong>, <strong>Death drop</strong> is off by default: death restores inventory and currency from the last save. When enabled, <strong>Currency dropped</strong> sets the loss fraction and <strong>Minimum dropped</strong> sets a minimum, capped by the saved amount. The amount fields are disabled while Death drop is off. A new drop replaces an uncollected one. See the death-and-saves recipe for placement and persistence.</p>
 <p>On <strong>Game ▸ When the game loses focus</strong>, <strong>Pause on focus loss</strong> and <strong>Pause when the controller disconnects</strong> start on; <strong>Mute in the background</strong> starts off. Players override them in Pause ▸ Settings under Graphics, Controls and Audio, respectively. Focus loss or minimise opens Pause during play; returning never resumes automatically. An Items-only Inventory or world lore popup closes first. Unplugging an unused controller does nothing. Background mute preserves saved volumes and mute, and clears on return or Quit to Menu. The title screen and Layout Editor are excluded.</p>
-<p>With the same inputs, a Swing follows the 60-frame path on a fast display. The <strong>Grapple</strong> tab selects Swing or Pull, hook targets, Stay hooked, rope extension, range, power, speed and release behaviour. <strong>Hook speed</strong>, right after Range under <strong>Swing and rope</strong>, sets flight speed in base px/s and scales with Player size. 0 catches instantly, as before. A positive speed draws the flying rope tip; the catch sound, stamina cost and cooldown happen only at attachment. A target that moves away or becomes blocked is missed for free. During flight, release Grapple to cancel with Stay hooked off; with Stay hooked or the player&#x27;s Grapple toggle on, press again to cancel. Jump does not cancel flight. For an optional let-go pose, use <strong>Player art</strong> to import a <code>grapple_release_0001.png</code> sequence or map <code>grapple_release=&lt;clip&gt;</code>; a Spine player needs a <code>grapple_release</code> entry in <code>developer/config/player_spine_map.lua</code>. Click <strong>Save and Prepare &amp; Check</strong>, then <strong>Build</strong>. The pose shows only after a player let-go, in jump or fall while carry time remains. Cannon launches, impacts, hang jumps, room exits and lost anchors do not use it. Without the clip or Spine mapping, the usual jump/fall pose remains. <strong>Pull hang</strong> keeps you at the hook in Pull style. <strong>Pump with swing only</strong>, <strong>Pump start speed</strong> and <strong>Counter-swing brake</strong> control pumping in Swing style; each has hover help and a reset (x). Use <strong>Camera ▸ Launch room preview</strong> to try the unsaved draft in a copy of your published rooms. See <a href="GRAPPLING.md">Grappling</a>.</p>
+<p>With the same inputs, a Swing follows the 60-frame path on a fast display. The <strong>Grapple</strong> tab selects Swing or Pull, hook targets, Stay hooked, rope extension, range, power, speed and release behaviour. <strong>Hook speed</strong>, right after Range under <strong>Swing and rope</strong>, sets flight speed in base px/s and scales with Player size. 0 catches instantly, as before. A positive speed draws the flying rope tip; the catch sound, stamina cost and cooldown happen only at attachment. A target that moves away or becomes blocked is missed for free. During flight, release Grapple to cancel with Stay hooked off; with Stay hooked or the player&#x27;s Grapple toggle on, press again to cancel. Jump does not cancel flight. For an optional let-go pose, use <strong>Player art</strong> to import a <code>grapple_release_0001.png</code> sequence or map <code>grapple_release=&lt;clip&gt;</code>; a Spine player needs a <code>grapple_release</code> entry in <code>developer/config/player_spine_map.lua</code>. Click <strong>Save and Prepare &amp; Check</strong>, then <strong>Build</strong>. The pose shows only after a player let-go, in jump or fall while carry time remains. Cannon launches, impacts, hang jumps, room exits and lost anchors do not use it. Without the clip or Spine mapping, the usual jump/fall pose remains.</p>
+<p>The rope is drawn from the player&#x27;s origin, his middle, until you say where his hand is. Open <code>developer/config/player_actions.lua</code> and find <code>grapple</code>:</p>
+<ul>
+<li><code>rope_hand_offset</code> moves the rope&#x27;s start from the origin, in base pixels at Player size 1.00 that follow Player size: <code>x</code> toward the way the player faces (it mirrors when he turns), <code>y</code> up.</li>
+<li>For a Spine player, <code>rope_hand_bone</code> names the bone of the hand his grapple clip raises; the rope then starts at that hand wherever the clip moves it. <code>rope_hand_bone_offset</code> moves the start inside that hand, in the bone&#x27;s own directions (<code>x</code> along the bone, <code>y</code> across it); the middle of the glove picture puts the rope in the fist.</li>
+</ul>
+<p>Only the drawn rope moves: the swing still turns about the origin, so the drawn rope is a little shorter or longer than the swinging one. A bone your rig does not have, or a bone named for a sprite player, falls back to <code>rope_hand_offset</code>; <strong>Prepare &amp; Check</strong> warns about it, and the game&#x27;s log says so once. The rope reads the Spine pose one frame late, so it can trail the hand for a few frames while the grapple clip blends in after a catch.</p>
+<p>A Spine player&#x27;s arm can follow the rope too. In <code>rope_aim_ik</code>, list the IK constraints of the arm that holds it, exactly as your Spine project names them, for example <code>{ &quot;hand_ik&quot; }</code>: the constraint that bends the arm toward its target, and one that turns the hand if your rig has one. While the hook flies and while it holds, each one is aimed at the hook every frame, whatever the grapple clip keys, except while an attack runs: the attack&#x27;s own clip has the arm then, so a shot cast with the rope hand casts. Afterwards the clips have the arm again. <code>rope_aim_ease_s</code> (0.1 seconds) turns the arm between straight ahead and the hook when it catches and after you let go, so it never flips across in one frame. Death, water, a ladder or a room change give the arm back at once. A name your rig does not have is skipped; <strong>Prepare &amp; Check</strong> warns about it. <strong>Pull hang</strong> keeps you at the hook in Pull style. <strong>Pump with swing only</strong>, <strong>Pump start speed</strong> and <strong>Counter-swing brake</strong> control pumping in Swing style; each has hover help and a reset (x). Use <strong>Camera ▸ Launch room preview</strong> to try the unsaved draft in a copy of your published rooms. See <a href="GRAPPLING.md">Grappling</a>.</p>
 <p>Changing Player size adjusts supported resources while retaining custom atlas, prototype, animation, collision-mask and material references. Main body geometry uses the authored collider half-width and half-height. Other collider geometry and the Spine visual child&#x27;s proportions scale with Player size. Supported resources include one embedded sprite, the existing <code>spine_visual</code> collection instance, and box, sphere and capsule collision shapes. Ambiguous or unsupported structures stop the save with the affected file named; existing files remain intact. External sprite components and arbitrary multi-shape main bodies need asset-tool support before they can be scaled automatically.</p>
 <p>The generated <code>player_resources_generated.lua</code> records previous dimensions so repeated saves and Prepare &amp; Check do not compound scale. Keep it with the project. For an existing custom player, save its current size once in Game Settings before directly changing the baseline size. Reset Project and empty toolkit packaging restore baseline geometry before clearing project overrides.</p>
 <p>The window stays open after Save and shows the result. Opening Game Settings or running <strong>Prepare &amp; Check</strong> recovers an interrupted project transaction. If an interrupted save prevents a build, restart Defold, run <strong>Reload Editor Scripts</strong>, then <strong>Prepare &amp; Check</strong>. Preparation remains the owner of <code>tile_settings.lua</code>.</p>
@@ -1577,9 +1597,28 @@ Published world layout used by Play Game</code></pre></div>
 <p><strong>Project ▸ Game Settings… ▸ Player art</strong> can import another PNG sheet or a sequence of frames. Leave displayed width and height at <code>0</code> to use the frame dimensions. Explicit dimensions that differ from the frame stretch the model; the preview shows a note. Export frames at in-game size to keep the art at 1:1.</p>
 <p>To import a pack without changing the sprite&#x27;s in-game size and offset, add <code>--source &lt;pack folder&gt; --keep-geometry</code>. A <code>pack.json</code> in the pack folder can set <code>&quot;keep_geometry&quot;: true</code> and other import settings; see the importer&#x27;s header comment.</p>
 <p>Core player animation IDs include <code>idle</code>, <code>walk</code>, <code>run</code>, <code>jump</code>, <code>fall</code>, <code>land</code>, <code>crouch</code>, <code>slide</code>, <code>dash</code>, <code>air_dash</code>, <code>wall_slide</code>, <code>wall_cling</code>, <code>attack</code>, <code>attack_alt</code>, <code>shoot</code>, <code>hurt</code>, <code>die</code>, and <code>spawn</code>. Optional imported IDs can be remapped through <code>Config.player.animation_overrides</code> in the commented <code>developer/config/game_config.lua</code>; do not edit <code>mvtk/animation</code>.</p>
+<p>To add optional landing clips:</p>
+<ol>
+<li>Supply <code>land</code> for a ground landing and <code>wall_land</code> for a landing at a wall if you want both poses. For Spine, declare only the clips your rig contains in <code>developer/config/player_spine_map.lua</code>.</li>
+<li>Open <code>developer/config/player_settings.lua</code> and set <code>landing_animation.land_time</code> or <code>landing_animation.wall_land_time</code> to tune how long the pose holds. The defaults are 0.12 and 0.18 game seconds. Set either time to <code>0</code> to skip its clip. <strong>Game Settings ▸ Player art ▸ Landing ▸ Minimum air time</strong> sets how long the hero must be off the ground before the landing clip and dust play, with a default of 0.08 game seconds and 0 for every touchdown.</li>
+<li>Build and try a landing while moving. Ground locomotion animations wait for the pose. Movement continues, and a new jump, dash or attack can take over immediately.</li>
+</ol>
+<p>On a wall the hero plays <code>wall_cling</code> while still and <code>wall_slide</code> while moving, climbing included. To give Wall Climb its own clips:</p>
+<ol>
+<li>Make a looping climb-up clip and a looping climb-down clip. Pace each so the hero climbs about <strong>Wall climb speed</strong> px in one second of the clip, so planted hands and feet hold still on the wall.</li>
+<li>Open <code>developer/config/player_settings.lua</code> and set <code>wall_climb.climb_up_animation</code> and <code>wall_climb.climb_down_animation</code> to the clip names. A blank name keeps <code>wall_cling</code> and <code>wall_slide</code> for that direction.</li>
+<li>Build, cling to a climbable wall, and hold Up, then Down. Holding still, or Up at the top of the wall, plays <code>wall_cling</code>.</li>
+</ol>
+<p>A ladder&#x27;s <code>climb_up</code> and <code>climb_down</code> clips start at their first frame wherever the hero grabs or stops. If your climb clip plants hands and feet on the rungs, start it at the phase of his height instead:</p>
+<ol>
+<li>Make <code>climb_up</code> climb exactly one repeat of your ladder art&#x27;s rung pattern per cycle, and <code>climb_down</code> the same cycle played backwards.</li>
+<li>Open <code>developer/config/player_settings.lua</code> and set <code>ladder_climb.clip_cycle_px</code> to that repeat in world pixels, for example <code>128</code> for a rung pattern that repeats every tile.</li>
+<li>Set <code>ladder_climb.clip_phase_px</code> to the hero&#x27;s height, within one repeat, at which <code>climb_up</code> starts: build, climb a ladder from the floor, and see where the first hand lands. Leave <code>clip_cycle_px</code> at <code>0</code> to keep the first frame.</li>
+<li>Build, stop halfway up a ladder, and climb on. The hands and feet land on the rungs again.</li>
+</ol>
 <p>The importer&#x27;s <code>--target-height</code> and <code>--upscale</code> options are explicit resampling options for art drawn at another size. Prefer exporting at the intended in-game size. Player Size below stretches the existing art for size experiments.</p>
 <h3 id="resize-the-player">Resize the player<a class="heading-link" href="#resize-the-player" aria-label="Link to this section">#</a></h3>
-<p>Each player model&#x27;s files define its normal in-game size. Keep Player Size at <strong>1.00 (100%)</strong> for art exported at that size. Change the single <code>player_scale</code> value to experiment with a larger or smaller body and model. Prepare &amp; Check warns when your player&#x27;s standing body is unusually tall or short for your tiles and suggests a Player size you can choose in Game Settings.</p>
+<p>Each player model&#x27;s files define its normal in-game size. Keep Player Size at <strong>1.00 (100%)</strong> for art exported at that size. Change the single <code>player_scale</code> value to experiment with a larger or smaller body and model. Prepare &amp; Check compares your hero&#x27;s collision height with your tile height. For a sprite hero it checks the standing body and suggests a Player Size if needed. For a Spine hero with bone physics it checks the body hurtbox and points you to <strong>Hurtbox half-height (world px)</strong>. A Spine hero with bone physics off gets no size advice.</p>
 <ol>
 <li>Stop the game and open <strong>Project ▸ Game Settings… ▸ Player</strong>. Set <strong>Player size (1 = 100%)</strong> between <code>1/7</code> and <code>8</code> using its numeric field.</li>
 <li>Leave <code>scale_movement = true</code> to scale speeds, jump height, gravity, and traversal ranges with the body. Set it to <code>false</code> when you want to retune those movement values by hand.</li>
@@ -1587,6 +1626,15 @@ Published world layout used by Play Game</code></pre></div>
 <li>Run a normal <strong>Build</strong>, then use a fresh playtest to check floors, walls, ladders, one-way platforms, low roll/slide gaps, melee reach, and jump feel.</li>
 </ol>
 <p>Values such as collider halves, speeds, jump height, gravity, and ranges in <code>player_settings.lua</code> and in the Game Settings fields are world-pixel numbers at Player Size 1.00. With the <code>scale_movement = true</code> default, runtime applies <code>player_scale</code> exactly once to movement and traversal values. Changing the config value does not require <strong>Reload Editor Scripts</strong>, but direct config edits still require the explicit <strong>Prepare &amp; Check</strong> bake.</p>
+<p>To fit the body hurtbox of a Spine hero with bone physics:</p>
+<ol>
+<li>Open <strong>Project ▸ Game Settings… ▸ Player art ▸ Size and body</strong>.</li>
+<li>Set <strong>Hurtbox half-width (world px)</strong> and <strong>Hurtbox half-height (world px)</strong>. A half size of <code>0</code> keeps that standard dimension.</li>
+<li>Set <strong>Hurtbox centre above body bone (world px)</strong>. Positive moves the box up, negative moves it down and <code>0</code> centres it on the body bone. Enter all three values in base pixels at Player Size 1.00, even with movement scaling off.</li>
+<li>Click <strong>Save</strong> to bake the box.</li>
+<li>Build and check hits at the hero&#x27;s head and feet, as well as terrain and blocker contacts and overlaps with water, ladders, pickups and sensors. These all use the body hurtbox&#x27;s edges. The foot and ceiling probes have their own geometry.</li>
+</ol>
+<p>A Spine hero with bone physics reaches from his soles to his head bone (<code>bone_map.head</code>). He stops at a roof lower than his head, standing or in a jump, and ladder, mesh and ledge tops put his soles on the surface. He catches a ledge and hangs from it with his hands at <code>spine_physics.posture.ledge_hands</code> of that height above his soles (<code>1</code>, his head bone, unless you set it; above <code>1</code> puts them over his head), so pose his hang clip with the hands on the edge. A slide lowers his body to <code>spine_physics.posture.slide</code> of that height (<code>0.6</code> unless you set it) and passes a roof above it; a slide that ends under a lower roof slides on until he can stand. Compact Form lowers him to <code>posture.compact</code>, or to the sprite player&#x27;s compact share when you leave it out, and shrinks his body hurtbox with him. Set these shares in <code>developer/config/player_settings.lua</code>. His clips do not change the collision: a slide or crawl clip taller than its share overlaps the roof it passes under.</p>
 <h3 id="add-custom-enemy-art-and-place-an-enemy">Add custom enemy art and place an enemy<a class="heading-link" href="#add-custom-enemy-art-and-place-an-enemy" aria-label="Link to this section">#</a></h3>
 <p><strong>Recommended: link the original art from Tiled.</strong> Keep one snake_case folder per skin outside the Defold project, for example <code>enemies/moss_bug/</code> beside your original maps. Each state&#x27;s frames need the same size. Sprite strips and sheets must be sliced into individual PNGs before linking them.</p>
 <ol>
@@ -1602,6 +1650,7 @@ Published world layout used by Play Game</code></pre></div>
 <li>Choose <strong>Project ▸ Build</strong>.</li>
 </ol>
 <p>Runtime summons use their own synced art and collision body; tune <strong>Enemy cap per room</strong> in <strong>Game Settings ▸ Enemies and elements ▸ Enemies</strong> (0 means unlimited).</p>
+<p>Distances and speeds in <code>enemy_types.lua</code> and <code>enemy_defaults.lua</code> use pixels at 64 px tiles. <strong>World scale</strong> converts them to world pixels once. For example, a preset speed of 50 px/s becomes 100 px/s on 128 px tiles with the automatic setting. A detection range, patrol distance or speed entered on a placed <strong>Enemy</strong> in Tiled is already in world pixels and bypasses World scale. Tile-based tuning already follows the imported tile size. Contact knockback and guard recoil that push the hero keep their authored units. Body and art size are controlled separately through <strong>Size</strong> and the archetype&#x27;s <code>scale</code>.</p>
 <p>To make a larger or smaller enemy:</p>
 <ol>
 <li>Select the placed <strong>Enemy</strong> in Tiled.</li>
@@ -1625,7 +1674,7 @@ Published world layout used by Play Game</code></pre></div>
 <p>After editing, adding, or removing original frames, export the room again, then Prepare &amp; Check and Build. Links into the Defold project are refused; use an external original or the folder workflow below. If two original folders have the same skin ID, the exporter keeps the existing project copy and warns. Give unrelated skins different folder names.</p>
 <p><strong>Folder workflow:</strong> dropping art straight into the project still works. Create <code>developer/assets/enemies/moss_bug/</code> with individual PNG frames. This workflow also accepts single-state names such as <code>idle.png</code>; each skin needs <code>idle.png</code> or <code>idle_01.png</code>. Run <strong>Project ▸ Prepare &amp; Check</strong>, then choose <code>moss_bug</code> from Tiled&#x27;s <code>enemy_type</code> dropdown. Leave <strong>art</strong> empty, export, prepare, and build.</p>
 <p>Only synced folder IDs appear in Tiled&#x27;s <code>enemy_type</code> dropdown. With <strong>Archetype</strong> set to <code>none</code>, a matching <code>developer/config/enemy_types.lua</code> entry supplies behaviour; otherwise the configured default archetype does. An explicit <strong>Archetype</strong> selects a commented preset without changing the art. The toolkit ships only the <code>default/</code> fallback skin; sample and training worlds bring their own art. Keep <code>default/</code> unless you supply another synced default.</p>
-<p>After a toolkit update, fully restart Tiled to load the exporter and template changes. Follow the update hand-over for editor-module changes. Run Prepare &amp; Check again before Export Game after changes under <code>developer/config</code>, <code>developer/ui</code> or <code>hooks</code>, because those edits stale the publication.</p>
+<p>After a toolkit update, follow the <a href="../CHANGELOG.md#before-you-start">release notes&#x27; update steps</a> to load the new Tiled exporter and templates and refresh Defold&#x27;s editor modules. Run Prepare &amp; Check again before Export Game after changes under <code>developer/config</code>, <code>developer/ui</code> or <code>hooks</code>, because those edits stale the publication.</p>
 <h3 id="make-an-enemy-stay-defeated">Make an enemy stay defeated<a class="heading-link" href="#make-an-enemy-stay-defeated" aria-label="Link to this section">#</a></h3>
 <ol>
 <li>In Tiled, select a placed Enemy on the top-level <code>templates</code> layer.</li>
@@ -1719,8 +1768,23 @@ Published world layout used by Play Game</code></pre></div>
 </ol>
 <p><strong>Guard</strong> <code>type_default</code>, blank <strong>Guard break</strong> / <strong>Armor requires</strong> lists, and <code>-1</code> numbers inherit the resolved archetype&#x27;s <code>defense</code> table, then <code>enemy_defaults.defense</code>. An effective empty Guard break list cannot open the guard. <strong>Armor hits</strong> sets how many accepted hits remove armor for this life; <code>0</code> disables it. <strong>Armor requires</strong> chooses accepted hit tags; an effective empty list accepts any damaging hit. <strong>Rear damage mult</strong> scales damage from behind. The tag checkbox lists export as one comma-separated string in enum order. Shots use the player&#x27;s previous-frame world position for guard direction. The knight&#x27;s Shield guards only its front while raised.</p>
 <p>Prepare &amp; Check reports <code>guard_never_breaks</code> as information when the effective guard has no breaking tags. It warns with <code>armor_tag_never_emitted</code> when Armor requires names a tag absent from configured attacks, action contacts and carryable kinds. Correct the tag or its emitter before testing armor. After changes under <code>developer/config</code>, <code>developer/ui</code> or <code>hooks</code>, run <strong>Project ▸ Prepare &amp; Check</strong> again before <strong>Export Game</strong>.</p>
+<div class="table-wrap" role="region" aria-label="Scrollable table">
+<table>
+<thead><tr>
+<th>Enemy property</th>
+<th>Result</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>Stats ▸ Damage mult</strong> (<code>damage_mult</code>)</td>
+<td>Multiplies the enemy&#x27;s body hits, swipes, charges, shots, champion enrage hits, and damage from its death burst or temporary death hazard. A shot keeps the factor it had when fired. <code>-1</code> or <code>1</code> leaves the enemy&#x27;s damage unchanged by this field.</td>
+</tr>
+</tbody></table>
+</div>
+<p>The factor also includes <strong>Difficulty Override</strong>, <strong>Elite</strong>, and <strong>Champion</strong> when used. Each status effect sets its own damage over time. Reflected hits, unrelated hazards, and other enemies, including summons and split children, use their own damage.</p>
 <p>The behavior fields are independent per-instance overrides:</p>
 <ul>
+<li><strong>Stats ▸ Contact damage</strong> uses the archetype&#x27;s value at <code>-1</code>. Set it to <code>0</code> for harmless body contact at every difficulty, including for Elite enemies. Touching them causes no hit, knockback, stun, hurt flash, or status. A positive value sets base body contact damage before multipliers. An archetype can also set <code>contact_damage = 0</code> in <code>developer/config/enemy_types.lua</code>. Swipes, shots, and champion enrage attacks keep their damage.</li>
 <li><code>movement=type_default</code> keeps the resolved archetype&#x27;s movement.</li>
 <li><code>attack_pattern=type_default</code> and <code>attack_pattern2=type_default</code> keep its attacks. Changing only movement no longer removes a preset attack, and changing only an attack no longer stops preset movement.</li>
 <li><code>attack_pattern=disabled</code> deliberately removes the inherited attack in that slot while retaining contact damage. If a preset uses two attacks, set both attack slots to <code>disabled</code>. Use <code>stationary</code> when an enemy should stop moving without losing its configured attack.</li>
@@ -1777,7 +1841,8 @@ Published world layout used by Play Game</code></pre></div>
 </tbody></table>
 </div>
 <p>Ground movers with the stop policy stop at drops, and patrollers turn back there or at a solid wall. A patrol between two walls too close to turn waits without flipping. For a guard that should stay put, use <code>stationary</code>. A route follower retraces a reachable leg when blocked. If it has no useful return leg, it waits and tries again. A fast follower passes close waypoints without circling back around them. A ground patrol blocked on its way home turns back onto safe ground. It starts a local patrol if it is outside its old span. The ledge settings in <code>developer/config/enemy_defaults.lua</code> are measured in tiles of your project&#x27;s tile size, so they work at any tile size. <code>stop_at_ledges</code> turns the check on. <code>ledge_margin_tiles</code> sets how close the enemy&#x27;s centre gets to an edge (a quarter tile). <code>ledge_probe_depth_tiles</code> sets how far below the centre it looks for floor; keep it deeper than your tallest enemy&#x27;s feet. <code>ledge_step_tolerance_tiles</code> lets enemies walk over small steps down (an eighth of a tile). Per enemy type in <code>developer/config/enemy_types.lua</code>, you can set <code>stop_at_ledges</code>, or <code>ledge_margin</code> in pixels for an enemy that is unusually wide or narrow for your tiles. Ground movers never move up or down to follow the floor, so a downhill slope that drops more than the step tolerance within the margin counts as a drop: the enemy stops at the top of it.</p>
-<p>Use <code>detection_range</code> to set the aggro radius and <code>chase_speed</code> for the base chase speed in pixels per second. A value of <code>0</code> inherits the enemy type&#x27;s value. A positive <code>chase_speed_mult</code> multiplies the resolved chase speed; <code>0</code> inherits the preset multiplier. Keep values proportional to your art scale and test one enemy before applying them to a whole room.</p>
+<p>Use <code>detection_range</code> to set the aggro radius. Enter a positive <code>chase_speed</code> or <code>charge_speed</code> on an Enemy in Tiled to set its speed in world pixels per second. For example, a placed <code>chase_speed</code> of 420 gives 420 px/s with <code>speed_mult</code> set to 3. Leave a speed at its inheritance setting to use the archetype or default. Inherited speeds receive World scale once, then <code>speed_mult</code>. Inherited chase also receives <code>chase_speed_mult</code>.</p>
+<p>Elite applies the damage factor from <code>game_config.lua</code> to every hit described under <strong>Damage mult</strong>, including attacks and combat-death effects. Elite applies its speed factor to both typed and inherited speeds. Size changes the body, art and body-relative offsets. Speeds and ranges are independent of Size. Prepare &amp; Check reports <code>enemy_speed_mult_ignored</code> when a placed multiplier has no inherited speed left to scale. For example, a typed chase speed makes <code>chase_speed_mult</code> unused. The general <code>speed_mult</code> still applies to inherited speeds, including base movement where the enemy uses it.</p>
 <p>The shipped enemy types are already paired with their intended behavior:</p>
 <div class="table-wrap" role="region" aria-label="Scrollable table">
 <table>
@@ -1851,7 +1916,7 @@ Published world layout used by Play Game</code></pre></div>
 <li>Expand <strong>Rank</strong>.</li>
 <li>Tick <strong>Champion</strong>.</li>
 <li>Set <strong>Champion name</strong> to the name players should see.</li>
-<li>Set <strong>Champion reward</strong> to grant text, such as <code>currency:25,flag:warden_down</code>.</li>
+<li>Set <strong>Champion reward</strong> to grant text, such as <code>currency:25,flag:warden_down</code> or a <a href="#colour-rewards">colour reward</a>.</li>
 <li>Set <strong>Champion music</strong> to an imported track, or leave <code>none</code> for existing music.</li>
 <li>Set <strong>Champion engage range</strong> to a distance in world pixels, or leave <code>-1</code> to inherit.</li>
 <li>Set <strong>Champion enrage below</strong> to <code>0.5</code> for an extra attack at half health.</li>
@@ -1873,7 +1938,7 @@ Published world layout used by Play Game</code></pre></div>
 <li>Defeat it to check its reward and opened doors.</li>
 <li>Leave and return to check that it stays defeated.</li>
 </ol>
-<p><strong>Champions</strong> also offers <strong>Damage multiplier</strong> for contact damage and <strong>Engage range (world px)</strong>. Its range default is <code>0</code>, meaning anywhere in the current room once the player clears the doorway; a positive Tiled range overrides it. Health and damage factors stack once with <strong>Elite</strong> and difficulty. Size also uses <code>enemy_defaults.champion.scale_mult</code>. Hover over settings names or fields for help. Baseline scale, enrage sound and other defaults are commented in <code>developer/config/enemy_defaults.lua</code>.</p>
+<p><strong>Champions</strong> also offers <strong>Damage multiplier</strong> for all the champion&#x27;s hits, including the added enrage attack, and <strong>Engage range (px at World scale 1)</strong>. Its range default is <code>0</code>, meaning anywhere in the current room once the player clears the doorway. A positive Tiled range overrides it in world pixels. Health and damage factors stack once with <strong>Elite</strong> and difficulty. Size also uses <code>enemy_defaults.champion.scale_mult</code>. Hover over settings names or fields for help. Baseline scale, enrage sound and other defaults are commented in <code>developer/config/enemy_defaults.lua</code>.</p>
 <p><strong>Champion bar</strong> and <strong>Champion seal</strong> start enabled. Each champion&#x27;s own Tiled checkboxes decide; these two settings have no project defaults. Remove old <code>champion.seal_room</code> and <code>champion.show_bar</code> fields from <code>enemy_defaults.lua</code> or <code>creator_settings.lua</code> overrides when Prepare &amp; Check warns about them. An unsealed champion heals fully and removes its extra enrage attack when the player leaves. Player death also unlocks the room and resets health without moving the enemy back to its placement. Enrage adds one attack without replacing the original attacks. Boss bars and music take priority when both fights share a room.</p>
 <p>The reward is granted directly once and saved with the defeat, even when <strong>Save after a permanent defeat</strong> is off. An explicit repeatable <strong>Respawn</strong> choice can bring the fight back and seal again, but never grants its reward again. Blank <strong>Champion name</strong> uses the translated “Champion” fallback. Prepare &amp; Check notes a blank name, a missing <strong>Defeat flag</strong>, or a champion sharing a boss room. The generated persist key still keeps a champion with inherited <strong>Respawn</strong> gone without an authored flag. <strong>Analyze Progression</strong> treats its defeat flags and reward as requiring a combat playtest.</p>
 <p>After config or UI changes, run <strong>Project ▸ Prepare &amp; Check</strong> again before <strong>Export Game</strong>.</p>
@@ -1959,7 +2024,10 @@ Published world layout used by Play Game</code></pre></div>
 <p><strong>type_default</strong> inherits the archetype&#x27;s death behaviour, then <code>developer/config/enemy_defaults.lua</code>. <strong>none</strong> explicitly cancels it. Numeric <strong>-1</strong> fields inherit; a count of <strong>0</strong> disables that spawn. The <strong>splitter</strong> and <strong>burster</strong> archetypes select split and burst automatically.</p>
 <p>For <strong>split</strong>, choose <strong>split_type</strong> for synced child art, <strong>split_archetype</strong> for stats and behaviour, and <strong>split_count</strong> for attempts. <strong>none</strong> in either child dropdown inherits its config choice. Children settle onto the floor, use the same room and drop no loot. In <code>enemy_defaults.lua</code>, <strong>split_size</strong> scales them relative to the parent&#x27;s body, <strong>split_spacing_px</strong> spaces them, and <strong>split_max_depth</strong> limits generations (default <strong>1</strong>). A child inherits its parent&#x27;s non-empty runtime owner: an Encounter wave waits for every child to be defeated. Placed splitters use a separate owner for their children.</p>
 <p>For <strong>burst</strong>, set <strong>death_burst_count</strong> and <strong>death_burst_speed</strong>. Shots are evenly spaced around a full circle. These fields are separate from aimed-shot <code>burst_count</code> and <code>burst_interval</code>. Each shot requests its attack clip, then the death clip takes over immediately.</p>
-<p>For <strong>hazard</strong>, choose <strong>death_hazard_type</strong> and set <strong>death_hazard_time</strong> to positive seconds. The template defaults to <strong>spikes</strong>. The zone is centred at the death position and uses the existing hazard damage contact rules. An instant-kill hazard preset still kills on contact. Pause holds its lifetime; after it expires the zone removes itself independently of the corpse. <strong>death_hazard_width</strong> and <strong>death_hazard_height</strong> in <code>enemy_defaults.lua</code> or an archetype set its world-pixel dimensions, and the damage area takes exactly that width and height.</p>
+<p>For <strong>hazard</strong>, choose <strong>death_hazard_type</strong> and set <strong>death_hazard_time</strong> to positive seconds. The template defaults to <strong>spikes</strong>. The zone is centred at the death position and uses the existing hazard damage contact rules. An instant-kill hazard preset still kills on contact. Pause holds its lifetime; after it expires the zone removes itself independently of the corpse. <strong>death_hazard_width</strong> and <strong>death_hazard_height</strong> in <code>enemy_defaults.lua</code> or an archetype set its dimensions in pixels at World scale</p>
+<ol>
+<li>The damage area takes the resolved width and height.</li>
+</ol>
 <p>Developer kill messages, bottomless-pit deaths and room unloading trigger no death effects. To check an Encounter, select <strong>splitter</strong> as an <strong>Encounter Spawn ▸ Archetype</strong>, defeat the parent, then defeat all children before expecting the next wave. The sample-world encounter seals the floor route while running. Split children and shots consume gameobject capacity; children also consume loot-factory capacity. Test dense fights against your project&#x27;s limits.</p>
 <h3 id="keep-dash-difficulty-and-first-use-hints">Keep Dash, difficulty and first-use hints<a class="heading-link" href="#keep-dash-difficulty-and-first-use-hints" aria-label="Link to this section">#</a></h3>
 <p>On <strong>Project ▸ Game Settings… ▸ Abilities</strong>, <strong>Dash</strong> unlocks the ground slide-to-run movement. Enable <strong>Slide</strong> too. Hold <strong>Dash</strong> through the end of a ground slide to continue at <strong>Run speed (px/s)</strong> in <strong>Movement feel ▸ Ground</strong>. Release it to return to walking. Air Dash uses that same action while airborne and has its own unlock. The action can be rebound in Settings. Baseline movement tuning lives in <code>developer/config/player_settings.lua</code>, including <code>slide_to_run</code>.</p>
@@ -1977,12 +2045,12 @@ Published world layout used by Play Game</code></pre></div>
 <p>Each slot keeps its choice. In <code>anytime</code> mode, the pause menu&#x27;s <strong>Difficulty</strong> row cycles profiles and saves only that choice; it does not save items or other progress since the last save. Normal save triggers, including Quit, still save progress. Profile changes affect the next hit immediately, and health for enemies and bosses spawned afterwards. Fixed mode always uses the configured default, including when loading an existing slot.</p>
 <p>Profile labels, descriptions, list order and multipliers live in <code>developer/config/difficulty_settings.lua</code>. Multipliers use the <strong>0.1-10</strong> range; <strong>normal</strong> uses 1.0 throughout. Adding a profile also requires its key in <code>order</code> for player selection. Choose <strong>Project ▸ Prepare &amp; Check</strong> to add the profile to the Enemy difficulty dropdown, then reopen the project in Tiled.</p>
 <ul>
-<li><code>damage_taken_mult</code> scales every hit the player takes, including hazards and drowning, except instant kills.</li>
+<li>The selected profile&#x27;s <code>damage_taken_mult</code> scales incoming nonlethal damage, including enemy and boss hits, status damage, hazards, and drowning.</li>
 <li><code>damage_dealt_mult</code> scales every hit enemies and bosses take.</li>
 <li><code>enemy_health_mult</code> scales enemy health when it spawns.</li>
 <li><code>boss_health_mult</code> scales boss health when it spawns; if omitted, it uses <code>enemy_health_mult</code>. Boss phase thresholds keep the same health fractions.</li>
 <li><code>loot_mult</code> scales currency from defeated enemies and bosses, rounded once per drop; other pickups and item counts stay unchanged.</li>
-<li>A placed enemy&#x27;s <strong>Difficulty Override</strong> stacks underneath the chosen profile: a <strong>hard</strong> enemy on <strong>Hard</strong> has <strong>1.25 × 1.25</strong> health. Empty inherits its authored defaults. This per-enemy override is authored in Tiled separately from the game&#x27;s profile. Health applies when a foe spawns.</li>
+<li>A placed enemy&#x27;s <strong>Difficulty Override</strong> adds the named profile&#x27;s <code>damage_taken_mult</code> to that enemy&#x27;s <strong>Damage mult</strong> factor by multiplication. It affects that enemy&#x27;s direct hits, including shots and combat-death effects. On <strong>Hard</strong>, a <strong>hard</strong> enemy&#x27;s hits receive <strong>1.2 × 1.2</strong> and its health receives <strong>1.25 × 1.25</strong> at spawn. An empty override adds no factor.</li>
 </ul>
 <p>Edit <code>developer/config/tutorial_popups.lua</code> for first-use popups. The <code>first_jump</code>, <code>first_dash</code> and <code>opened_map</code> events run on an accepted Jump, Slide / Air Dash or World Map press. Each popup&#x27;s <code>trigger_flag</code> prevents repeat display and is saved with normal story flags. Use <code>title</code> and <code>body</code> for source wording, or explicit <code>title_key</code> / <code>body_key</code> matching keys in <code>developer/config/ui_text.lua</code> for translations; missing keys fall back to the source text. Mention actions rather than fixed keys so the hint still makes sense after rebinding.</p>
 <h3 id="add-a-collectible-key-and-chest">Add a collectible, key, and chest<a class="heading-link" href="#add-a-collectible-key-and-chest" aria-label="Link to this section">#</a></h3>
@@ -2062,7 +2130,7 @@ Published world layout used by Play Game</code></pre></div>
 <li>Add a quest under <code>quests</code> with a stable id, source <code>title</code>, <code>description</code>, optional category and <code>giver</code> display text.</li>
 <li>Set <code>start.mode</code> to <code>auto</code>, <code>flag</code>, <code>dialogue</code> or <code>trigger</code>; a flag start also needs <code>start.flag</code>.</li>
 <li>Add a non-empty <code>steps</code> list with stable step ids, source <code>text</code> and one <code>complete_when</code> objective per step.</li>
-<li>Set optional <code>rewards</code> to grant text such as <code>currency:100</code> or a list of grant strings.</li>
+<li>Set optional <code>rewards</code> to grant text such as <code>currency:100</code> or a list of grant strings. You can also use a <a href="#colour-rewards">colour reward</a>.</li>
 <li>Save the file.</li>
 <li>Open <strong>Project ▸ Game Settings…</strong>.</li>
 <li>Select <strong>Progression</strong>.</li>
@@ -2171,7 +2239,7 @@ Published world layout used by Play Game</code></pre></div>
 <li>Choose <strong>Project ▸ Build</strong>.</li>
 <li>Play an empty save slot.</li>
 </ol>
-<p>Entering a <strong>start</strong> zone starts its countdown; entering it again during the run changes nothing. A <strong>finish</strong> zone ends the running countdown with its time, its best time in <strong>Journal ▸ Records</strong> and any once-only <code>reward</code>. A <strong>cancel</strong> zone ends it with no result. Finish and cancel zones act only on the countdown they name, and only while it runs. One countdown runs at a time. A <code>restart</code> timeout returns the player to the start zone, standing at its bottom centre. A countdown with <code>start_when</code> starts without any zone; give it a finish zone or let it run out. Zones fire every time the player enters, so a repeatable course can be run again. Saves are refused during a run while <code>block_saves</code> is on. While <code>block_travel</code> is on (the default), a run refuses fast travel from stations and save points, hides the pause menu&#x27;s travel entry, and refuses Warp Statues, which show their <strong>Toast blocked</strong> text.</p>
+<p>Entering a <strong>start</strong> zone starts its countdown; entering it again during the run changes nothing. A <strong>finish</strong> zone ends the running countdown with its time, its best time in <strong>Journal ▸ Records</strong> and any once-only <code>reward</code>, which can be a <a href="#colour-rewards">colour reward</a>. A <strong>cancel</strong> zone ends it with no result. Finish and cancel zones act only on the countdown they name, and only while it runs. One countdown runs at a time. A <code>restart</code> timeout returns the player to the start zone, standing at its bottom centre. A countdown with <code>start_when</code> starts without any zone; give it a finish zone or let it run out. Zones fire every time the player enters, so a repeatable course can be run again. Saves are refused during a run while <code>block_saves</code> is on. While <code>block_travel</code> is on (the default), a run refuses fast travel from stations and save points, hides the pause menu&#x27;s travel entry, and refuses Warp Statues, which show their <strong>Toast blocked</strong> text.</p>
 <p>To start an escape from a story event instead of a zone:</p>
 <ol>
 <li>Choose the flag the event sets, such as a boss defeat flag, a lever&#x27;s <code>set_flag_on</code> or a dialogue <code>set_flag</code>.</li>
@@ -2210,7 +2278,7 @@ Published world layout used by Play Game</code></pre></div>
     trigger = {type = &quot;event&quot;, event = &quot;enemy_defeated&quot;, where = {spawned = false}, count = 3},
     reward = &quot;currency:10&quot;,
 },</code></pre></div>
-<p>Place this entry inside the config&#x27;s <code>achievements = { ... }</code> table. Optional <code>reward</code> uses the same grant text as other rewards. It goes once to the save slot active at unlock time; other slots inherit the unlock without that reward. Unlocks and event counts belong to the game&#x27;s player profile, so deleting a slot keeps them. <strong>Project ▸ Reset Project to Empty</strong> clears the achievement content and schedules profile deletion on the next game launch. Dev Menu test sessions and boss practice do not count or unlock achievements. Turning <strong>Achievements</strong> off stops tracking and hides the tab; it does not erase the profile.</p>
+<p>Place this entry inside the config&#x27;s <code>achievements = { ... }</code> table. Optional <code>reward</code> uses the same grant text as other rewards, including <a href="#colour-rewards">colour rewards</a>. It goes once to the save slot active at unlock time; other slots inherit the unlock without that reward. Unlocks and event counts belong to the game&#x27;s player profile, so deleting a slot keeps them. <strong>Project ▸ Reset Project to Empty</strong> clears the achievement content and schedules profile deletion on the next game launch. Dev Menu test sessions and boss practice do not count or unlock achievements. Turning <strong>Achievements</strong> off stops tracking and hides the tab; it does not erase the profile.</p>
 <p><strong>Use the optional Steam add-on:</strong> it ships off. For Steam achievement mapping and setup through <strong>Project ▸ Steam Add-on…</strong>, follow the <a href="../developer/addons/steam/README.md">Steam add-on guide</a>.</p>
 <p>Set <code>categories</code> to a map such as <code>exploration = {name = &quot;Exploration&quot;, order = 10}</code> and an entry&#x27;s <code>category = &quot;exploration&quot;</code> to group it. Categories sort by <code>order</code> then category id; entries sort by <code>order</code>, source name and stable id. Uncategorized entries follow the categories. Names and descriptions are source text collected by <strong>Project ▸ Translations…</strong>; ids are internal identities and never labels. A missing name shows the missing-name UI text. Keep ids stable to retain unlocks.</p>
 <p>The header counts unlocked goals against all configured goals. <strong>Show hidden count</strong> adds the number still hidden, including zero; locked <code>hidden = true</code> rows show <strong>???</strong> without description or progress. Once unlocked, they show their source name and description. Visible event goals show their saved count and target, such as <strong>2/3</strong>; state goals show their description. Completed rows show <strong>Achievement unlocked</strong> in the list&#x27;s completed colour. With <strong>Unlock notices</strong> off, the configured <code>sfx</code> still plays; leave it blank for silence. The list can be empty when there are no configured goals.</p>
@@ -2334,6 +2402,11 @@ Published world layout used by Play Game</code></pre></div>
 <td><code>completion_changed</code></td>
 <td><code>percent</code>, <code>previous</code></td>
 <td>When the rounded weighted completion percentage changes during play.</td>
+</tr>
+<tr>
+<td><code>color_level_changed</code></td>
+<td><code>channel</code>, <code>level</code>, <code>previous</code>, <code>max</code>, <code>source</code></td>
+<td>Once when the colour level increases, after the flags are updated. <code>channel</code> is the configured id, such as <code>red</code>.</td>
 </tr>
 <tr>
 <td><code>quest_failed</code></td>
@@ -2763,24 +2836,26 @@ Published world layout used by Play Game</code></pre></div>
 <p>Leave <strong>Persist state</strong> unticked for each switch in an ordered puzzle. Switches must be in the gate&#x27;s room. A blank order uses the preset switch ids; an authored list replaces the entire preset, so it may have fewer steps. Reloading a partly solved room resets progress and ordinary levers. Only the opened gate is saved. Momentary plates count on press, never on release.</p>
 <h3 id="make-objects-appear-or-disappear-with-story-flags">Make objects appear or disappear with story flags<a class="heading-link" href="#make-objects-appear-or-disappear-with-story-flags" aria-label="Link to this section">#</a></h3>
 <ol>
-<li>In Tiled, select the object that should change, such as an NPC.</li>
-<li>Open its <strong>World state</strong> group.</li>
-<li>Set <strong>remove_when</strong> to the flag that should remove it, such as <code>met_in_cave</code>.</li>
+<li>In Tiled, select the object that should leave, such as an <strong>NPC</strong>.</li>
+<li>Set its <code>remove_when</code> to a flag such as <code>met_in_cave</code>. Use the <code>world_state</code> group if the template has one.</li>
 <li>Select the object that should arrive, in this room or another one.</li>
-<li>In its <strong>World state</strong> group, set <strong>appear_when</strong> to the same flag.</li>
-<li>Give the flag a writer, such as a lever&#x27;s <strong>set_flag_on</strong> or a dialogue line that sets <code>met_in_cave</code>.</li>
+<li>Set its <code>appear_when</code> to the same flag.</li>
+<li>Set <code>presence_timing</code> to <code>live</code> on the arriving object if it is one of the kinds listed below and you want it to appear in the current room. Set <code>presence_timing</code> to <code>live</code> on the leaving object if it should disappear at once.</li>
+<li>Give the flag a writer, such as a <strong>Lever</strong>&#x27;s <code>conditions_and_flags.set_flag_on</code> or a dialogue line that sets <code>met_in_cave</code>.</li>
 <li>Choose <strong>File ▸ Export Current Room</strong> for each changed room.</li>
 <li>In Defold, choose <strong>Project ▸ Reload Editor Scripts</strong>.</li>
 <li>Choose <strong>Project ▸ Prepare &amp; Check</strong>.</li>
 <li>Choose <strong>Project ▸ Build</strong>.</li>
 <li>Choose <strong>Play Game</strong> on an empty save slot.</li>
 <li>Set the flag in the game.</li>
-<li>Leave the room, then enter it again to check that the first object is gone.</li>
-<li>Enter the arriving object&#x27;s room to check that it is there.</li>
+<li>Check that a supported <code>live</code> arrival in the current room appears when you set the flag.</li>
+<li>Re-enter the room to check changes that take effect on the next build.</li>
+<li>Enter the arriving object&#x27;s room if you placed it elsewhere.</li>
 </ol>
-<p>The <strong>World state</strong> group is on NPC, Collectible, Ability Pickup, Key, Chest, Lore Item, Map Fragment, Sign, Hint Stone, Map Marker, Dialogue Trigger, Teleporter, Save Point, Gate, Locked Door, Breakable Wall, Light Source and Torch. Any other object can carry <code>appear_when</code>, <code>remove_when</code> and <code>presence_timing</code> as plain custom properties.</p>
+<p>The <code>world_state</code> group is on NPC, Collectible, Ability Pickup, Key, Chest, Lore Item, Map Fragment, Sign, Hint Stone, Map Marker, Dialogue Trigger, Teleporter, Save Point, Gate, Locked Door, Breakable Wall, Light Source and Torch. Any other object can carry <code>appear_when</code>, <code>remove_when</code> and <code>presence_timing</code> as plain custom properties.</p>
 <p>A condition is a comma list that must all hold. Each term is a flag name, <code>!flag</code> (the flag is not set), <code>ability:&lt;id&gt;</code> or <code>item:&lt;id&gt;</code> (add <code>:n</code> for a count). <code>|</code> joins alternatives inside one term: <code>met_hermit, ability:dash|ability:grapple</code> needs <code>met_hermit</code> and either ability. Blank or <code>none</code> means always.</p>
-<p><strong>presence_timing</strong> <code>enter</code> (the default) shows a change the next time the room is built: a room whose objects should change is rebuilt as soon as the player is not inside it, even when it is a visible neighbour, so a brief pop can show at the screen edge. <code>live</code> removes the object the moment its <code>remove_when</code> holds. An object is never added while the player watches; it arrives on the next entry.</p>
+<p><code>presence_timing = enter</code> (the default) shows a change the next time the room is built: a room whose objects should change is rebuilt as soon as the player is not inside it, even when it is a visible neighbour, so a brief pop can show at the screen edge. <code>live</code> removes the object the moment its <code>remove_when</code> holds. With <code>live</code> timing, <strong>Sign</strong>, <strong>Lever</strong>, <strong>Collectible</strong>, <strong>Key</strong>, <strong>Map Fragment</strong>, <strong>Ability Pickup</strong>, <strong>Lore Item</strong>, <strong>Chest</strong>, <strong>Color Orb</strong>, <strong>Enemy</strong>, <strong>NPC</strong>, <strong>Pressure Plate</strong>, <strong>Strike Switch</strong> and <strong>Timed Door</strong> appear as soon as their <code>appear_when</code> holds, even in the room the player is in. They stay hidden and unusable until then. A held Enemy stays out of live enemy counts, swarms, combat music, Bestiary totals and Guardian completion. Use a placed Enemy for this effect. Prepare &amp; Check rejects live appearance on Encounter Spawn markers. A Color Orb with <code>reveal_when</code> set also needs that condition. Pickups eligible for completion count toward the total while waiting to appear, with either timing. A plate can be pressed by weight already in its sensor when it appears. Saved switch and door states carry through the change. The art appears immediately. A solid Strike Switch or Timed Door waits for actors that collide with it to clear its space before blocking movement.</p>
+<p>Other types still wait for their next room build. Prepare &amp; Check warns for these, including Light Sources, Torch Holders, Map Markers, Save Points, Checkpoints, Fast Travel Stations, Teleporters, Gates, Locked Doors, Breakable Walls, Breakable Props, hazards, water, movement zones and other volumes, Hint Stones, Dialogue Triggers, Skill Trainers, and boss objects. Moving platforms, Crumble Platforms, Elevators and Elevator Nodes span multiple baked objects and do not support the presence companion. A held object in a hidden room waits until the room is shown. A released object can be held again if its appearance condition stops holding.</p>
 <p>Create Rooms bakes a <code>&lt;object instance id&gt;__presence</code> companion beside each object with a condition, so you can find it in the room collection. Removing a <strong>Breakable Wall</strong> object does not remove its painted wall tiles. Rebuilding a room also revives enemies whose respawn is <code>room_reload</code> and resets anything an ordinary unload resets. A room held loaded by an elevator refreshes only after the elevator releases it. Prepare &amp; Check reports a condition that does not parse and a flag that nothing writes. NPC <strong>despawn_flag</strong> keeps working.</p>
 <h3 id="change-terrain-with-story-flags">Change terrain with story flags<a class="heading-link" href="#change-terrain-with-story-flags" aria-label="Link to this section">#</a></h3>
 <p>Paint terrain that should appear or disappear, such as rubble that seals a passage or a bridge that forms, on its own tile layer.</p>
@@ -2880,7 +2955,7 @@ Published world layout used by Play Game</code></pre></div>
 <li>Choose <strong>Play Game</strong> on an empty save slot.</li>
 <li>Press <strong>Interact</strong> beside the shop.</li>
 </ol>
-<p>The paused purchase list shows prices, stock and unavailable offers. A purchase updates the list immediately; saved stock is shared by all shops using its catalog.</p>
+<p>The paused purchase list shows prices, stock and unavailable offers. A purchase updates the list immediately; saved stock is shared by all shops using its catalog. Use a <a href="#colour-rewards">colour reward</a> in a catalog entry&#x27;s <code>gives</code> field to sell colour levels.</p>
 <h3 id="add-an-upgrade-station">Add an upgrade station<a class="heading-link" href="#add-an-upgrade-station" aria-label="Link to this section">#</a></h3>
 <p>An Upgrade Station sells permanent stats from a purchase catalog. Its offers live in <code>developer/config/shops.lua</code>; their stat effects and prerequisite tiers live in <code>developer/config/upgrades.lua</code>. Without <strong>Art item</strong> or linked <strong>Object Art</strong>, the station is invisible.</p>
 <ol>
@@ -2944,7 +3019,7 @@ Published world layout used by Play Game</code></pre></div>
 <li>Set <strong>Offer ▸ Cost currency</strong> to a nonnegative whole amount.</li>
 <li>Set <strong>Offer ▸ Cost item</strong> to an item id if the trade also costs items.</li>
 <li>Set <strong>Offer ▸ Cost item count</strong> to the positive whole item count.</li>
-<li>Set <strong>Payout ▸ Reward</strong> to grant text, such as <code>collectible:health_container</code>.</li>
+<li>Set <strong>Payout ▸ Reward</strong> to grant text, such as <code>collectible:health_container</code> or a <a href="#colour-rewards">colour reward</a>.</li>
 <li>Set <strong>Payout ▸ Reward text</strong> if the question needs a custom reward label.</li>
 <li>Set <strong>Presentation ▸ Menu title</strong> if the menu needs a custom title.</li>
 <li>Clear <strong>Presentation ▸ Prompt text</strong> to use the translated Offer prompt.</li>
@@ -2969,6 +3044,8 @@ Published world layout used by Play Game</code></pre></div>
 </ol>
 <p>A blank reward label describes the grant; a blank menu title uses Offering. Currency and items are charged together only when the reward can be given. A refused or unaffordable trade changes nothing. A used altar refuses further offerings after loading too. <strong>Remove after use</strong> removes its linked art along with it, both immediately and on later loads. Keep <strong>Altar id</strong> unchanged after publishing: it keeps the saved used state stable. A blank id uses the baked object id, which changes if the object is recreated.</p>
 <p>See <a href="ECONOMY.md">Economy</a> for the reward grammar and cost rules.</p>
+<h3 id="colour-rewards">Colour rewards<a class="heading-link" href="#colour-rewards" aria-label="Link to this section">#</a></h3>
+<p>To give a colour level as an altar reward, enter <code>color:red</code> in <strong>Payout ▸ Reward</strong>. See <a href="#give-colour-as-a-reward">Give colour as a reward</a> for other reward fields and <a href="#colour-restoration">Colour restoration</a> to turn the feature on.</p>
 <h3 id="add-a-skill-trainer">Add a skill trainer<a class="heading-link" href="#add-a-skill-trainer" aria-label="Link to this section">#</a></h3>
 <p>A skill trainer sells ability unlocks from <code>developer/config/shops.lua</code>. Training Hall sells Wall Jump and Double Jump. Each entry uses <code>ability:&lt;id&gt;</code>; ability ids and descriptions come from <code>developer/config/abilities.lua</code>. Without <strong>Art item</strong> or linked <strong>Object Art</strong>, the trainer is invisible.</p>
 <ol>
@@ -3415,14 +3492,14 @@ Published world layout used by Play Game</code></pre></div>
 <p>The player hangs below the cable and keeps terrain collision. Jump lets go when <strong>Jump lets go</strong> is enabled. Damage, water, death and teleports end a ride; Grapple and attacks are ignored while riding. Leave space for the hanging body, including at bends and streamed room seams. <strong>ride ▸ Exit boost</strong> sets the speed along the final segment on release; its default is zero. Keep the path on a visible layer, with at least two distinct points and no rotation. Prepare &amp; Check reports a broken selection as an error and cable/body overlap with solid tiles as a warning. The baked room object exposes its text <strong>path_points</strong> offsets.</p>
 <h3 id="add-simple-traversal">Add simple traversal<a class="heading-link" href="#add-simple-traversal" aria-label="Link to this section">#</a></h3>
 <ul>
-<li><code>one_way_platform</code>: set <strong>direction</strong> to <code>down</code> for a jump-through floor or <code>up</code> to stop jumps from below and let falls through from above.</li>
+<li><code>one_way_platform</code>: set <strong>direction</strong> to <code>down</code> for a jump-through floor or <code>up</code> to stop jumps from below and let falls through from above. For a jump-through perch, leave the player&#x27;s full standing height clear below the collision box so its side does not catch the player&#x27;s head.</li>
 <li><code>moving_platform</code>: choose motion type, speed, distance, wait time, and loop mode.</li>
 <li><code>elevator</code> + <code>elevator_node</code>: build a persistent vertical cabin that can cross streamed rooms. Follow the dedicated workflow below; this is not a tall single-room moving platform.</li>
 <li><code>conveyor</code>: choose direction and speed.</li>
 <li><code>ice_floor</code>: place <strong>Navigation ▸ Ice Floor</strong> over floor tiles for custom slippery-ground multipliers.</li>
 <li><code>crumble_platform</code>: tune crumble and respawn timing.</li>
 <li><code>bounce_pad</code>: tune the launch speed and angle.</li>
-<li><code>ladder</code>: resize the rectangle over the climbable art. If the climb animation looks off-center for your rig, tune <code>climb_offset_x</code> instead of moving the rectangle; it only applies when <code>snap_to_center=true</code> and uses unscaled world pixels. A ladder may end level with the floor it serves or up to one tile above it. At the top, Left or Right steps onto the floor beside it, even one a little below the feet, including a <code>down</code> one-way platform the ladder climbs up through. When climbing down, an <code>up</code> platform offers no floor to dismount onto. Holding Up climbs until the player&#x27;s feet are level with that floor, or stops at the top when there is no reachable floor beside the ladder. Jump lets go when <strong>Can jump off</strong> is enabled. Choose <strong>Ladder type</strong> <code>hang_bar</code> for horizontal hanging or <code>climb_mesh</code> for movement in eight directions. Both ignore <strong>Snap to center</strong>. A hang bar also ignores <strong>Pass through top</strong>; <strong>Can jump off</strong> means Jump lets go without an upward launch. A player holding one kind never switches to another kind they touch, such as a ladder at a bar&#x27;s end: they let go first, then grab it. <strong>Grab extend up</strong> and <strong>Grab extend down</strong> let a climb start that far beyond the ladder&#x27;s ends, so two ladders that meet end to end, in one room or across a room&#x27;s edge, hand the climber on.</li>
+<li><code>ladder</code>: resize the rectangle over the climbable art. If the climb animation looks off-center for your rig, tune <code>climb_offset_x</code> instead of moving the rectangle; it only applies when <code>snap_to_center=true</code> and uses unscaled world pixels. A ladder may end level with the floor it serves or up to one tile above it. At the top, Left or Right steps onto the floor beside it, even one a little below the feet, including a <code>down</code> one-way platform the ladder climbs up through. When climbing down, an <code>up</code> platform offers no floor to dismount onto. Holding Up climbs until the player&#x27;s feet are level with that floor, or stops at the top when there is no reachable floor beside the ladder. Jump lets go when <strong>Can jump off</strong> is enabled. Choose <strong>Ladder type</strong> <code>hang_bar</code> for horizontal hanging or <code>climb_mesh</code> for movement in eight directions. Both ignore <strong>Snap to center</strong>. A hang bar also ignores <strong>Pass through top</strong>; <strong>Can jump off</strong> means Jump lets go without an upward launch. A player holding one kind never switches to another kind they touch, such as a ladder at a bar&#x27;s end: they let go first, then grab it. <strong>Grab extend up</strong> and <strong>Grab extend down</strong> let a climb start that far beyond the ladder&#x27;s ends, so two ladders that meet end to end, in one room or across a room&#x27;s edge, hand the climber on. A Ladder with <code>appear_when</code> appears on the next room build and stays absent while the same room instance remains loaded as a neighbour.</li>
 <li><code>wall_jump_surface</code>: resize over a wall to tune or restrict unlocked wall movement.</li>
 <li><code>water_volume</code>: resize the region and tune swim, current, damage, drag, and oxygen properties. <code>buoyancy</code> is a 0–1 factor that becomes an upward cap of 0–200 px/s, <code>water_drag</code> is per-second drift retention (0–1), and <code>current_strength</code> controls the player&#x27;s steady drift. A strength of 60 carries a still player 10 pixels each second once the current takes hold. Water now carries the player smoothly, and existing rooms need no retuning. Turn <strong>Swim enabled</strong> off to walk and jump along the bottom. With it on, swimming requires the <code>swim</code> ability unless <code>game_config.player.swim.require_ability = false</code>.</li>
 </ul>
@@ -3625,7 +3702,7 @@ Published world layout used by Play Game</code></pre></div>
 <li>Press Up or Jump under its ceiling to check that standing is refused.</li>
 <li>Press Up or Jump at the exit to stand.</li>
 </ol>
-<p>For a starting unlock, enable <strong>Project ▸ Game Settings… ▸ Abilities ▸ Movement ▸ Compact Form</strong>. Players can also bind <strong>Compact Form</strong> in <strong>Settings ▸ Controls</strong>. Tune the commented <code>compact_form</code> block in <code>developer/config/player_settings.lua</code>; run <strong>Prepare &amp; Check</strong> after changing <code>height_reduction_ratio</code> so the physical body matches the raycast body. Art stays anchored at the same feet position. Compact Form needs the sprite player&#x27;s generated compact collider; Spine bone physics is unsupported. Ranged Attack places a bomb while compact once Bomb is owned. Down + Slide during a ground slide enters Compact Form; a plain second Slide press keeps Blink&#x27;s gesture. Check floor and ceiling hazards and camera and ambience zones for body-swap trigger flicker in game.</p>
+<p>For a starting unlock, enable <strong>Project ▸ Game Settings… ▸ Abilities ▸ Movement ▸ Compact Form</strong>. Players can also bind <strong>Compact Form</strong> in <strong>Settings ▸ Controls</strong>. Tune the commented <code>compact_form</code> block in <code>developer/config/player_settings.lua</code>; run <strong>Prepare &amp; Check</strong> after changing <code>height_reduction_ratio</code> so the physical body matches the raycast body. Art stays anchored at the same feet position. A sprite player uses its generated compact collider. A Spine player with bone physics keeps his collider: his head lowers to <code>spine_physics.posture.compact</code> of his standing height and his body hurtbox shrinks with it; map <code>idle_animation</code>, <code>move_animation</code> and <code>roll_animation</code> to a crawl that fits that height. Ranged Attack places a bomb while compact once Bomb is owned. Down + Slide during a ground slide enters Compact Form; a plain second Slide press keeps Blink&#x27;s gesture. Check floor and ceiling hazards and camera and ambience zones for body-swap trigger flicker in game.</p>
 <h4 id="tune-wall-movement-by-surface">Tune wall movement by surface<a class="heading-link" href="#tune-wall-movement-by-surface" aria-label="Link to this section">#</a></h4>
 <ol>
 <li>Place <strong>Navigation ▸ Wall Jump Surface</strong> on the top-level <code>templates</code> object layer.</li>
@@ -3652,7 +3729,7 @@ Published world layout used by Play Game</code></pre></div>
 <p>Unmarked walls keep normal player movement. Surface permissions only restrict unlocked mechanics; placing a marker never grants an ability. Every surface remains an editable gameobject baked into its room collection.</p>
 <h4 id="place-a-grapple-point-or-pushable-block">Place a grapple point or pushable block<a class="heading-link" href="#place-a-grapple-point-or-pushable-block" aria-label="Link to this section">#</a></h4>
 <p>Place <strong>Navigation ▸ Grapple Point</strong> on the top-level <code>templates</code> object layer for a small hook target. It bakes as an editable static <code>grapple</code> collider, with no script overrides. Pair it with visible anchor art. See <a href="GRAPPLING.md">Grappling</a> for surfaces, exact shapes and hook-target tuning.</p>
-<p>Place <strong>Physics ▸ Pushable Block</strong>, resize its rectangle and paint its art. Walk against it to push. Hold <strong>Interact</strong> beside it to grab, then move toward or away to push or pull; release Interact to let go. Set <code>mass</code> and <code>gravity_scale</code> for the body, and <code>move_embedded_tiles</code> to move captured art with it. Use a stable <code>block_id</code> when you need identity; an empty value is generated from the placed object. To hold a pressure plate down, set the plate&#x27;s <code>allow_world</code> to true so the block&#x27;s <code>world</code> body can activate it. Both objects become gameobjects in the room collection.</p>
+<p>Place <strong>Physics ▸ Pushable Block</strong>, resize its rectangle and paint its art. Walk against it on the ground to push: the player and the block move together at the block&#x27;s push speed (its script&#x27;s <code>push_max_speed</code>, 700 by default, never faster than the player walks) and stop together; a jump against its side does not move it. Hold <strong>Interact</strong> beside it to grab, then move toward or away to push or pull; release Interact to let go. Set <code>mass</code> and <code>gravity_scale</code> for the body, and <code>move_embedded_tiles</code> to move captured art with it. Use a stable <code>block_id</code> when you need identity; an empty value is generated from the placed object. To hold a pressure plate down, set the plate&#x27;s <code>allow_world</code> to true so the block&#x27;s <code>world</code> body can activate it. Both objects become gameobjects in the room collection.</p>
 <h4 id="raise-or-drain-water-with-a-lever">Raise or drain water with a lever<a class="heading-link" href="#raise-or-drain-water-with-a-lever" aria-label="Link to this section">#</a></h4>
 <ol>
 <li>Place <strong>Environment ▸ Water Volume</strong> on the <code>templates</code> object layer.</li>
@@ -3672,7 +3749,8 @@ Published world layout used by Play Game</code></pre></div>
 <li>Run <strong>Project ▸ Prepare &amp; Check</strong>.</li>
 <li>Build the game.</li>
 </ol>
-<p>Turn <strong>Swim enabled</strong> off to make a pool the player walks and jumps through. The current, damage and oxygen rules still apply. In overlapping pools, the last one entered governs swimming. Leaving it restores the other pool&#x27;s waterline, drag and oxygen rules. Players can still steer with no oxygen left while drowning damage continues. With <strong>Splash effect</strong> on, bobbing at the surface counts as one visit. A sustained exit splashes about an eighth of a second later. Entering a pool without oxygen rules shows a fresh meter.</p>
+<p>Turn <strong>Swim enabled</strong> off to make a pool the player walks and jumps through. The current, damage and oxygen rules still apply. In overlapping pools, the last one entered governs swimming. Leaving it restores the other pool&#x27;s waterline, drag and oxygen rules. Players can still steer with no oxygen left while drowning damage continues. With <strong>Splash effect</strong> on, bobbing at the surface counts as one visit. A sustained exit splashes about an eighth of a second later.</p>
+<p>The Oxygen meter appears below the health column when the player&#x27;s breath drops in water that uses oxygen. It hides at full breath, when you leave the pool, or when its oxygen rules stop applying. At 30% breath or less, the label and the whole bar turn red and the bar pulses. Turn the meter off in <strong>Game Settings ▸ HUD and prompts ▸ Show on screen ▸ Oxygen</strong>. In <code>developer/config/hud_layout.lua</code>, the <code>oxygen</code> entry sets placement with <code>anchor</code> and <code>offset</code>, and <code>bar_size</code> sets the width and height. Set <code>show_when_full</code> to keep it visible at full breath while oxygen rules apply. <code>low_share</code> and <code>low_color</code> set the warning threshold and colour, and <code>low_track_alpha</code> sets how strongly the empty part of a low bar shows it. <code>low_pulse_seconds</code> and <code>low_pulse_alpha</code> set the pulse period and lowest opacity. Use a period of zero for a steady low bar. Use <code>enabled</code> to disable the block in config, or <code>visible</code> to set the Show on screen default.</p>
 <p>While swimming, press <strong>Dash</strong> to burst in the direction you hold. With no direction held, you dash the way you face. The burst ends at the surface and works even when the oxygen meter is empty. It uses no <strong>Air Dash</strong> charge. In <code>developer/config/swim_settings.lua</code>, set <code>swim_dash_enabled</code> to <code>false</code> to turn it off. <code>swim_dash_cooldown</code> is the wait after a burst and starts at half a second. <code>swim_dash_sound</code> uses <code>air_dash</code> from <code>developer/config/sound_bank.lua</code> by default. Choose another name from that file or use <code>&quot;&quot;</code> for silence.</p>
 <p>Use whole-tile offsets for painted water. Keep floors and other water volumes on separate tile layers: changing a cell affects matching tilemap components on its gameobject. Linked object artwork follows the volume centre; <strong>Level art layer</strong> is the painted-row option. A Pressure Plate&#x27;s <strong>Target ref</strong> can select the same volume; with a positive offset it raises the water while pressed. Choose <strong>rise</strong> for a flood that resets on safe return or death.</p>
 <h4 id="add-an-air-pocket">Add an air pocket<a class="heading-link" href="#add-an-air-pocket" aria-label="Link to this section">#</a></h4>
@@ -3870,13 +3948,27 @@ Published world layout used by Play Game</code></pre></div>
 <p>Use consistent IDs across every object. Start with one arena, one boss, and one boss phase. Add triggers/weak points only after the basic encounter validates. Each object you place in Tiled becomes an object in the room that you can see in the Defold editor.</p>
 <p><strong>Bar name</strong> (<code>arena_and_ui.bar_name</code>): the name on the boss&#x27;s health bar; blank uses the object Name unless it is blank, &quot;Boss&quot; or &quot;Boss Spawn&quot;, then the preset&#x27;s name when set, then the boss id. Translate it through <strong>Project ▸ Translations…</strong>. A shared bar keeps its Boss Arena <code>group_name</code>; with that blank, it uses the lead boss&#x27;s resolved name.</p>
 <h3 id="design-a-boss">Design a boss<a class="heading-link" href="#design-a-boss" aria-label="Link to this section">#</a></h3>
+<p>Bosses share <strong>World scale</strong> with enemies in <strong>Project ▸ Game Settings… ▸ Enemies and elements ▸ Enemies</strong>. It converts preset movement and reach, contact knockback, moveset range bounds and built-in attack dimensions from reference pixels to world pixels. With the automatic setting, 128 px tiles double those distances and speeds. A positive <code>attack_pixel_scale</code> on a boss type replaces World scale for its reference-pixel values. Creator patterns use world pixels unless they set <code>scale_with_tiles = true</code>. Moveset attack overrides, direct charge tuning, size, feet offsets, hurtboxes and values on a <strong>Boss</strong> or <strong>Boss Phase</strong> placed in Tiled or edited in Defold use the authored values. Times, damage, angles and counts keep their own units.</p>
 <h4 id="place-the-boss-and-give-it-phases">Place the boss and give it phases<a class="heading-link" href="#place-the-boss-and-give-it-phases" aria-label="Link to this section">#</a></h4>
 <ol>
 <li>Follow <a href="#build-a-compact-boss-encounter">Build a compact boss encounter</a> to place a <strong>Boss</strong>, its <strong>Boss Arena</strong> and its <strong>Boss Phase</strong> objects in Tiled. Each is an editable gameobject in the room collection.</li>
 <li>Choose how each Boss Phase fights using the steps below.</li>
 </ol>
-<p>To use a ready-made boss as it comes, select its <strong>Boss type</strong> (<code>boss_type</code>) and leave out the placed Boss Phases. Its attacks, phases and other starting settings come from <a href="../developer/config/boss_types.lua">boss_types.lua</a>.</p>
+<p>To use a ready-made boss as it comes, select its <code>boss_type</code> and leave out the placed Boss Phases. Its attacks, phases and other starting settings come from <a href="../developer/config/boss_types.lua">boss_types.lua</a>.</p>
 <p>To try a setting in Defold, open the room collection, select the baked object&#x27;s script component, change the property and save. Choose <strong>Project ▸ Build</strong> directly to play with the edit. For a lasting change, make it in Tiled. Exporting the room from Tiled again and running <strong>Prepare &amp; Check</strong> replaces the edit with the Tiled value, as it does for other baked objects.</p>
+<h4 id="give-the-boss-an-entrance">Give the boss an entrance<a class="heading-link" href="#give-the-boss-an-entrance" aria-label="Link to this section">#</a></h4>
+<ol>
+<li>In <a href="../developer/config/boss_types.lua">boss_types.lua</a>, set the type&#x27;s <code>boss_visual_type</code> and <code>visual_component</code>. On the placed <strong>Boss</strong>, leave <code>visuals.boss_visual_type</code> at <code>inherit</code> and <code>visuals.visual_component</code> blank to use the type&#x27;s art. Set either field to override it for that placement.</li>
+<li>Set <code>intro_animation</code> on the boss type to the sprite or Spine entrance clip. On the placed <strong>Boss</strong>, leave <code>visuals.intro_animation</code> at <code>inherit</code>, choose <code>none</code> to skip it, or choose a different clip.</li>
+<li>Set <code>intro_duration</code> on the boss type for a fixed length in game seconds. Leave it out to use clip completion, up to <code>intro_max_seconds</code> in <a href="../developer/config/boss_defaults.lua">boss_defaults.lua</a>. A missing sprite clip skips the entrance.</li>
+<li>Choose <strong>File ▸ Export Current Room</strong> in Tiled if you changed the placement.</li>
+<li>Choose <strong>Project ▸ Reload Editor Scripts</strong> in Defold.</li>
+<li>Choose <strong>Project ▸ Prepare &amp; Check</strong>.</li>
+<li>Choose <strong>Project ▸ Build</strong>.</li>
+<li>Enter the arena on a fresh save. The arena uses its entry lock rules, and music and the health bar start on entry. An opening cutscene plays before the entrance and supports hold-to-skip when enabled. The entrance begins on the first unpaused boss update after the scene clears.</li>
+<li>Retry after a death. The default <code>intro_replay = &quot;first_attempt&quot;</code> remembers that the entrance started for this placement in the save slot. Set <code>intro_replay = &quot;always&quot;</code> to play it each time. <strong>Dev Menu ▸ Boss practice</strong> skips the entrance for the selected fight.</li>
+</ol>
+<p>While an opening cutscene is pending or any boss entrance is pending or playing, every boss in the arena stands still, refuses damage and stagger, and deals no body contact damage. The protection covers both the prefab body and a following hurtbox. Phase requests wait, add spawners and phase-gated hazards stay inactive, and time bonuses start counting when combat begins. Menu pause holds the entrance clip and its timer.</p>
 <h4 id="choose-how-it-fights">Choose how it fights<a class="heading-link" href="#choose-how-it-fights" aria-label="Link to this section">#</a></h4>
 <p>A moveset is a list of attacks with rules for when the boss can use them. Each phase can use a different list. A boss can pick from it in four ways:</p>
 <ul>
@@ -3969,6 +4061,56 @@ Published world layout used by Play Game</code></pre></div>
 </ul>
 <p>On the <strong>Boss</strong>, set <strong>Movement ▸ Ground motion</strong> to <strong>On</strong> to follow terrain, land after jumps and stop at walls and ledges. <code>type_default</code> follows the boss type&#x27;s setting. The shipped walking types have it on. The project default and the hovering Twin Stone leave it off. Set <strong>Feet offset</strong> to the distance in pixels from the boss&#x27;s centre down to its feet. At <code>0</code>, it uses the boss type&#x27;s offset or keeps the height you placed it at when there is a floor beneath it. With <strong>Ground motion</strong> off, the boss&#x27;s whole collision body stays inside an arena that fits it. When the arena is too small, the body is centred on each axis that cannot fit.</p>
 <p>On a <strong>Teleport</strong> phase with Ground motion on, <strong>Movement ▸ Teleport interval</strong> sets seconds between blinks. <strong>Teleport anchors</strong> selects the spots it cycles through, such as <code>near_player</code> and <code>far_from_player</code>. Leave the interval at <code>0</code> and the anchors empty to use the boss type&#x27;s settings or the project defaults. A near blink leaves room between the boss and the player.</p>
+<h4 id="time-an-attack-to-its-clip">Time an attack to its clip<a class="heading-link" href="#time-an-attack-to-its-clip" aria-label="Link to this section">#</a></h4>
+<ol>
+<li>Find the time in your sprite or Spine clip when the swing should hit, the shot should leave, or the move should start. Count seconds from the start of the clip.</li>
+<li>Set that time under the boss type&#x27;s <code>clips</code>, for example <code>clips = {attack_1 = {windup = 0.25}}</code>. If one attack needs a different time, set <code>clip_windup</code> on its attack pattern, in a moveset entry&#x27;s <code>overrides</code>, or on the warned combo step or follow-up strike.</li>
+<li>Set <code>telegraph_time</code> to the warning the player should get. A 0.35-second warning and a 0.25-second clip wind-up leave 0.10 seconds for the warning pose before the boss starts the clip. When the wind-up exceeds a positive warning, the whole clip plays faster and <strong>Prepare &amp; Check</strong> reports the speed. A zero warning or zero wind-up starts the clip at launch at its normal speed.</li>
+<li>Set <code>warning_animation</code> on the attack pattern or the boss type if you need a pose other than the project default, <code>idle</code>. The pose plays until the attack clip starts, or for the whole warning when the attack has no clip. Combo steps and follow-up strikes keep the previous animation until their clip starts.</li>
+<li>Run <strong>Project ▸ Reload Editor Scripts</strong>, <strong>Project ▸ Prepare &amp; Check</strong>, then <strong>Project ▸ Build</strong>. Play the attack and pause during the wind-up. On resume, watch for the strike as the warning ends.</li>
+</ol>
+<h4 id="fit-a-hurtbox-to-the-boss-art">Fit a hurtbox to the boss art<a class="heading-link" href="#fit-a-hurtbox-to-the-boss-art" aria-label="Link to this section">#</a></h4>
+<ol>
+<li>Add a <code>hurtbox</code> table to the boss type in <a href="../developer/config/boss_types.lua">boss_types.lua</a>. Set <code>width</code> and <code>height</code> to the full box dimensions in world pixels, for example <code>hurtbox = {width = 180, height = 320, offset_y = 100}</code>.</li>
+<li>Use <code>offset_x</code> and <code>offset_y</code> to center the box. Positive X is forward and mirrors when the boss turns. Positive Y is up. The box dimensions and these offsets are independent of art size and world scale.</li>
+<li>For a Spine rig, enable <strong>Create Go Bones</strong> on the Spine Model and set <code>bone</code> to the exact bone name, such as <code>&quot;torso&quot;</code>. Defold creates one gameobject per bone, in addition to the hurtbox. The box follows that bone through the rig&#x27;s own animation using the previous frame&#x27;s bone offset. A missing bone logs one notice per boss and uses the boss origin, the same anchor that sprites and rigs without a named bone use.</li>
+<li>Build and press <strong>F2</strong> in the fight to see the collision boxes. Check where swings, shots and body contact land while the boss stands, turns and jumps. Floor support, walls, ledges and arena limits still use the movement body, which scales with the boss&#x27;s <code>size</code>. Leaving out <code>hurtbox</code> keeps the prefab box for hits and contact.</li>
+</ol>
+<h4 id="choose-when-the-boss-s-body-hurts">Choose when the boss&#x27;s body hurts<a class="heading-link" href="#choose-when-the-boss-s-body-hurts" aria-label="Link to this section">#</a></h4>
+<p>By default, touching an idle boss can deal a body hit, then another every 1 fight second while contact continues. A due hit waits until the first contact frame that allows body damage. Pause holds the fight clock. The time to the next hit starts when the boss sends the hit, even if the player&#x27;s after-hit protection absorbs it. To start a new touch, break contact for at least 0.1 game seconds, including a frame without contact. A new touch still waits for the 0.5-second damage interval from the last body hit.</p>
+<p>The entrance and opening scene protection applies to body contact. By default the body is also safe during attack warnings and phase changes. Burrowing, attack-driven motion and defeat suppress body contact. A charge hits along the lane it travels. A dive or leap hits at landing, using the attack&#x27;s own danger area. A moving attack can spend the current touch.</p>
+<ol>
+<li>Set <code>contact</code> in <a href="../developer/config/boss_defaults.lua">boss_defaults.lua</a> for the whole project or in <a href="../developer/config/boss_types.lua">boss_types.lua</a> for one boss type.</li>
+<li>Set <code>during_transition = true</code> to allow body hits in a phase change, or set <code>during_warning = true</code> to allow them during warnings. An individual attack can choose its own warning rule with <code>contact_during_warning</code> in <a href="../developer/config/attack_patterns.lua">attack_patterns.lua</a>.</li>
+<li>Set <code>stay_rehit</code> to tune the delay during a held touch. Use <code>0</code> for one hit per touch, or set <code>repeat_while_touching = true</code> to use <code>contact_damage_interval</code> for held touches. Use <code>touch_gap</code> to tune how long the player must step away to start a new touch.</li>
+</ol>
+<h4 id="interrupt-attacks-and-change-phases">Interrupt attacks and change phases<a class="heading-link" href="#interrupt-attacks-and-change-phases" aria-label="Link to this section">#</a></h4>
+<p>Pending hits end when a boss is knocked down, changes phase or falls. Planted mines, lingering zones, helpers and shots already in flight can stay until the boss falls. A large hit stops at the next phase&#x27;s health threshold by default. Set <code>phase_damage_gate</code> to <code>false</code> in <a href="../developer/config/boss_defaults.lua">boss_defaults.lua</a>, or on a boss type in <a href="../developer/config/boss_types.lua">boss_types.lua</a>, if you want big hits to skip phases.</p>
+<ol>
+<li>Set <code>transition.transition_animation</code> on a <strong>Boss Phase</strong>, or <code>transition.animation</code> in the type&#x27;s phase, to play a clip during the change. To skip the clip in a boss type, omit <code>animation</code> from its phase&#x27;s <code>transition</code>.</li>
+<li>Use the names in <a href="../developer/config/boss_animations.lua">boss_animations.lua</a>. The boss resolves them through its animation contract, so <code>phase_transition</code> can use the <code>phase</code> clip without a duplicate export.</li>
+<li>If you use a sprite clip, choose <strong>Once Forward</strong> in the atlas for a hold. Spine plays its clip once and holds the last pose until the next animation. The phase still ends at its set duration.</li>
+</ol>
+<p>Boss and enemy protection after a hit counts down in game time. Pause and hit freezes hold it, and slow motion slows it. Placed add waves, delayed phase triggers, phase changes and arena phase changes also wait while the pause menu is open. With <strong>Freeze frames</strong> set to <strong>Full</strong>, a normal hit on a boss uses a brief freeze of about 33 milliseconds with the shipped settings. When the Spine add-on&#x27;s bone physics is on, boss hit shapes test the player&#x27;s moving torso.</p>
+<h4 id="put-sounds-on-boss-clip-beats">Put sounds on boss clip beats<a class="heading-link" href="#put-sounds-on-boss-clip-beats" aria-label="Link to this section">#</a></h4>
+<ol>
+<li>Register each sound under <code>sfx</code> in <code>developer/config/sound_bank.lua</code>. Give it a <code>caption</code> if players who enable sound captions should see it.</li>
+<li>In <code>boss_types.lua</code>, add a cue list to the clip, for example <code>clips = {attack_1 = {windup = 0.25, cues = {{at = 0.25, sound = &quot;attack_light&quot;}}}}</code>. Count <code>at</code> in seconds from the start of the clip. Give a cue <code>gain</code> from 0 to 1 to set its level, or leave it out for the sound&#x27;s normal level.</li>
+<li>Set <code>cues</code> on an attack pattern, in a moveset entry&#x27;s <code>overrides</code>, on a combo step or on a follow-up strike to choose a different list for that attack. An empty list suppresses the clip&#x27;s cues. For a pattern without a clip, count from attack launch.</li>
+<li>On the boss type, set <code>cues.intro</code>, <code>cues.phase_change</code>, <code>cues.stagger</code> or <code>cues.death</code> to add sounds measured from the corresponding event. A phase&#x27;s <code>transition.cues</code> replaces its default phase-change list. At <code>0</code>, the cue is due as the event starts.</li>
+<li>Choose <strong>Project ▸ Reload Editor Scripts</strong>.</li>
+<li>Choose <strong>Project ▸ Prepare &amp; Check</strong>. Preparation reports an error for an unknown sound ID.</li>
+<li>Choose <strong>Project ▸ Build</strong>.</li>
+<li>Pause during an attack&#x27;s wind-up. The cue waits until play resumes.</li>
+<li>Stagger the boss during another wind-up. The cancelled attack&#x27;s pending cues should stay silent.</li>
+</ol>
+<p>Attack cue times follow the clip&#x27;s fitted playback rate. Entrance cues start with the entrance clip and any still pending are dropped when the entrance ends. A stagger, phase change or defeat drops pending cues for cancelled attacks. Defeat cues can continue after the fight clock stops. Menu pause holds the cue clocks.</p>
+<h4 id="play-the-death-clip-once-and-hold-it">Play the death clip once and hold it<a class="heading-link" href="#play-the-death-clip-once-and-hold-it" aria-label="Link to this section">#</a></h4>
+<ol>
+<li>Map the boss&#x27;s <code>death</code> clip in <a href="../developer/config/boss_animations.lua">boss_animations.lua</a>. A Spine clip plays once and holds its last pose. For a sprite boss, set the atlas animation to <strong>Once Forward</strong> for the same hold.</li>
+<li>Set <code>death_cleanup_delay</code> on the boss type to choose how long the defeated body stays. The timer starts at defeat. A Spine clip that finishes early holds its final pose until removal. Pending death cues can keep the actor until the last cue plays.</li>
+<li>Defeat the boss in play. Check that its collision goes away at defeat and that the final pose holds if the clip ends before cleanup.</li>
+</ol>
 <h4 id="check-the-fight">Check the fight<a class="heading-link" href="#check-the-fight" aria-label="Link to this section">#</a></h4>
 <p>Run <strong>Project ▸ Prepare &amp; Check</strong> after exporting. Use the object or boss type named in the report to find the setting to change.</p>
 <ul>
@@ -3983,9 +4125,6 @@ Published world layout used by Play Game</code></pre></div>
 <li><strong>Give a tracking beam time to lock.</strong> If a tracking beam has an invalid lock time, set a positive <code>beam.lock_time</code> or <code>default_tracking_beam_lock_time</code> in <a href="../developer/config/boss_defaults.lua">boss_defaults.lua</a>.</li>
 </ul>
 <p>In a debug build, press <strong>F4</strong> and turn on <strong>Dev Menu ▸ Stats ▸ AI labels</strong>. The boss label shows its active attack, its moveset or attacks list, and the last attack choice or why it waited. To see the attack outlines and the player&#x27;s body during a hit test, turn <code>bosses.shapes</code> on in <a href="../developer/config/debug_config.lua">debug_config.lua</a> and build again. Orange-red outlines show the tested attack area and cyan outlines show the player. Press <strong>F2</strong> to see collision shapes for shots and placed hazards.</p>
-<h4 id="interrupt-attacks-and-change-phases">Interrupt attacks and change phases<a class="heading-link" href="#interrupt-attacks-and-change-phases" aria-label="Link to this section">#</a></h4>
-<p>Pending hits end when a boss is knocked down, changes phase or falls. Planted mines, lingering zones, helpers and shots already in flight can stay until the boss falls. A large hit stops at the next phase&#x27;s health threshold by default. Set <code>phase_damage_gate</code> to <code>false</code> in <a href="../developer/config/boss_defaults.lua">boss_defaults.lua</a>, or on a boss type in <a href="../developer/config/boss_types.lua">boss_types.lua</a>, if you want big hits to skip phases.</p>
-<p>Boss and enemy protection after a hit counts down in game time. Pause and hit freezes hold it, and slow motion slows it. Placed add waves, delayed phase triggers, phase changes and arena phase changes also wait while the pause menu is open. With <strong>Freeze frames</strong> set to <strong>Full</strong>, a normal hit on a boss uses a brief freeze of about 33 milliseconds with the shipped settings. When the Spine add-on&#x27;s bone physics is on, boss hit shapes test the player&#x27;s moving torso.</p>
 <h3 id="put-two-or-three-bosses-in-one-arena">Put two or three bosses in one arena<a class="heading-link" href="#put-two-or-three-bosses-in-one-arena" aria-label="Link to this section">#</a></h3>
 <ol>
 <li>Place a <strong>Boss Arena</strong> rectangle over the fight space in Tiled.</li>
@@ -4049,15 +4188,15 @@ Published world layout used by Play Game</code></pre></div>
 <tbody>
 <tr>
 <td><code>boss_visual_type</code></td>
-<td>Sprite, or Spine with the add-on enabled.</td>
+<td><code>inherit</code> uses the boss type. Choose Sprite or Spine to override it. Spine requires the add-on.</td>
 </tr>
 <tr>
 <td><code>visual_component</code></td>
-<td>The registered component for this boss&#x27;s art.</td>
+<td>Blank uses the boss type&#x27;s registered component.</td>
 </tr>
 <tr>
 <td>Intro animation (<code>intro_animation</code>)</td>
-<td><code>none</code> starts idle immediately. Choose <code>roar</code>, <code>taunt</code>, or another boss animation key for a one-shot entrance, then idle.</td>
+<td><code>inherit</code> uses the boss type&#x27;s clip, <code>none</code> skips it, and a clip name overrides it.</td>
 </tr>
 </tbody></table>
 </div>
@@ -4238,6 +4377,7 @@ Published world layout used by Play Game</code></pre></div>
 <li><code>dialogue_trigger</code>: resize the trigger area and set the <code>dialogue_id</code>; tune one-shot/flag behavior if needed.</li>
 <li><code>lore_item</code>: use for collectible story text.</li>
 </ul>
+<p>When a sign and a crate are both in reach, <strong>Interact</strong> uses the nearer one.</p>
 <p>Create reusable conversations, readable text and story flags in the dialogue window:</p>
 <ol>
 <li>In Defold, open <strong>Project ▸ Dialogue Editor…</strong>.</li>
@@ -4465,7 +4605,7 @@ Published world layout used by Play Game</code></pre></div>
 </ul>
 <p>Authored menu text lives in the editable GUI scenes under <code>developer/ui/menus/</code>. Start with <code>list_menu.gui</code> for Inventory and other shared lists: its rows are 18 px and its prompts and page counters are 16 px at 1920×1080. Check prompts, page counters and long translated rows at your target resolution after changing fonts or spacing. <strong>Pause ▸ Settings ▸ Accessibility ▸ Text size</strong> scales reading text; menu rows and prompts keep their authored size.</p>
 <p>Pause buttons are styled in <code>developer/ui/menus/pause_menu.gui</code>. Resume, Inventory, Settings and Quit are always available. World Map follows <code>world_map_settings.lua</code>&#x27;s enabled switch; Fast Travel also requires <strong>Map ▸ Fast travel ▸ Travel from</strong> to be <strong>anywhere</strong> (the default) and no blocking boss fight. Journal appears by default through its Records tab. Shown rows pack into the authored row positions with no gaps; the hint and controller icons follow the last shown row. With Journal shown and Difficulty hidden in <code>new_game</code> mode, the footer sits one slot (50 pixels) higher than with all eight rows visible. Feature modules supply the optional line under the title, such as an area name or reconnect message. Run Prepare &amp; Check before Build after editing the scene.</p>
-<p>Feature displays use editable nodes in <code>developer/ui/game/feature_hud.gui</code>. Their commented entries in <code>hud_layout.lua</code> and Show on screen toggles arrive with each feature; none are shown by the empty host. The top-right column packs shown blocks above the minimap, with notices below it. With all blocks hidden the minimap stays in its original position. <code>column_gap</code> sets the gap; minimap size and fine offsets remain in <code>minimap_settings.lua</code>. Moving the health bar into this corner also requires moving the matching feature offsets to keep them clear. Check custom layouts in game at each HUD scale.</p>
+<p>Feature displays use editable nodes in <code>developer/ui/game/feature_hud.gui</code>. Their commented entries in <code>hud_layout.lua</code> and Show on screen toggles arrive with each feature; none are shown by the empty host. The top-right column packs shown blocks above the minimap, with notices below it. With all blocks hidden the minimap stays in its original position. Oxygen sits below the health column and has its own <strong>Show on screen ▸ Oxygen</strong> toggle. <code>column_gap</code> sets the gap; minimap size and fine offsets remain in <code>minimap_settings.lua</code>. Moving the health bar into this corner also requires moving the matching feature offsets to keep them clear. Check custom layouts in game at each HUD scale.</p>
 <h3 id="restyle-toasts-and-prompts">Restyle toasts and prompts<a class="heading-link" href="#restyle-toasts-and-prompts" aria-label="Link to this section">#</a></h3>
 <p>Open <strong>Project ▸ Game Settings… ▸ HUD and prompts ▸ Toasts and prompts</strong> for toast position, vertical offset and text size, and prompt position, both offsets, opacity and text size. <strong>Message backing</strong> sets the plate&#x27;s red, green, blue and opacity for toasts, Interact, gate hints and the developer menu&#x27;s Saving off banner. Save, then Build to see your changes.</p>
 <p>For finer control, edit the commented <code>toast</code> and <code>interact_hint</code> blocks in <code>developer/config/hud_layout.lua</code>: text colour, plate colour overrides, padding, width and height limits, toast horizontal offset and fade times. Game Settings values saved for a field take precedence over that field&#x27;s baseline. The defaults keep toasts centred at y=120 and place prompts centred at y=360, above the countdown. The centered preset&#x27;s health bar sits at y=34; its smaller bars sit at y=4. These bands stay clear at HUD scales 0.5 to 2; check your own offsets and font in game. Long messages wrap and then shorten to their configured height cap. A font too tall for even one line is capped to fit the band. Tutorials keep their full text and move above the prompt if reading-size changes would cross it. Prompts hide during dialogue and cutscenes, including captions.</p>
@@ -4570,7 +4710,7 @@ Published world layout used by Play Game</code></pre></div>
 </tr>
 </tbody></table>
 </div>
-<h3 id="collectibles-5">Collectibles — 5<a class="heading-link" href="#collectibles-5" aria-label="Link to this section">#</a></h3>
+<h3 id="collectibles-6">Collectibles — 6<a class="heading-link" href="#collectibles-6" aria-label="Link to this section">#</a></h3>
 <div class="table-wrap" role="region" aria-label="Scrollable table">
 <table>
 <thead><tr>
@@ -4585,6 +4725,10 @@ Published world layout used by Play Game</code></pre></div>
 <tr>
 <td><code>collectible</code></td>
 <td>Places currency, health, energy, and other configured pickups.</td>
+</tr>
+<tr>
+<td><code>color_orb</code></td>
+<td>Places a Color Orb that restores levels of a colour channel on touch, with an optional live reveal condition. See <a href="#colour-restoration">Colour restoration</a>.</td>
 </tr>
 <tr>
 <td><code>key</code></td>
@@ -4665,7 +4809,7 @@ Published world layout used by Play Game</code></pre></div>
 <li>Set <strong>ranks ▸ rank_1</strong> (seconds, or hits for survive; -1 disables the rank).</li>
 <li>Set <strong>ranks ▸ rank_2</strong>.</li>
 <li>Set <strong>ranks ▸ rank_3</strong>.</li>
-<li>Set <strong>rewards ▸ trial_reward</strong> to first-clear grant text, such as <code>currency:25</code>.</li>
+<li>Set <strong>rewards ▸ trial_reward</strong> to first-clear grant text, such as <code>currency:25</code> or a <a href="#colour-rewards">colour reward</a>.</li>
 <li>Select any abilities to block in <strong>limits ▸ disabled_abilities</strong>.</li>
 <li>Select any attack tags to block in <strong>limits ▸ disabled_attacks</strong>.</li>
 <li>Choose <strong>File ▸ Export Current Room</strong> in Tiled.</li>
@@ -4969,9 +5113,10 @@ Published world layout used by Play Game</code></pre></div>
 <li>Start <strong>Play Game</strong> on a fresh save slot.</li>
 <li>Press <strong>Interact</strong> beside the object to pick it up.</li>
 <li>Press <strong>Attack</strong> to throw it, or <strong>Up + Attack</strong> for the high arc.</li>
-<li>Press <strong>Interact</strong> while carrying to drop it.</li>
+<li>Press <strong>Interact</strong> while carrying to set it down, or to put it into a socket in reach that takes it.</li>
 </ol>
-<p>While carrying, combat, dash, slide, Blink, backdash, ground pound and grapple are blocked. Water, climbing, ledge hang and stun drop it. A room change, lost object or break returns it home. The bomb fuse starts at pickup and holds during Pause. Lost objects wait the configured Return delay before reappearing. Edit shared kinds, angles, hold height, delay and optional carry animations in <code>developer/config/carry_settings.lua</code>; slowdown uses the shared speed sources. Custom artwork uses linked object art with <strong>owner_ref</strong>; otherwise the stock placeholder follows the object. Keep the full throw arc and blast clear of other tests. Crate impacts hit nearby enemies, cracked walls and Strike Switches set to <strong>any</strong>. A bomb fruit opens bomb walls without the Bomb ability, so use <code>progression_links</code> for fruit-only routes in Analyze Progression.</p>
+<p>While carrying, the prompt names what <strong>Interact</strong> will do, <strong>Set down</strong> or <strong>Put in</strong>, and no other object is offered until the hands are free.</p>
+<p>While carrying, combat, dash, slide, Blink, backdash, ground pound and grapple are blocked. Water, climbing, ledge hang and stun drop it. A room change, lost object or break returns it home. While its room is loaded but not shown, a Carryable waits where it was, like a Pushable Block; a room that is built again starts it at its Tiled position. The bomb fuse starts at pickup and holds during Pause. Lost objects wait the configured Return delay before reappearing. Edit shared kinds, angles, hold height, delay and optional carry animations in <code>developer/config/carry_settings.lua</code>; slowdown uses the shared speed sources. Custom artwork uses linked object art with <strong>owner_ref</strong>; otherwise the stock placeholder follows the object. Keep the full throw arc and blast clear of other tests. Crate impacts hit nearby enemies, cracked walls and Strike Switches set to <strong>any</strong>. A bomb fruit opens bomb walls without the Bomb ability, so use <code>progression_links</code> for fruit-only routes in Analyze Progression.</p>
 <h3 id="carry-objects-to-sockets">Carry objects to sockets<a class="heading-link" href="#carry-objects-to-sockets" aria-label="Link to this section">#</a></h3>
 <ol>
 <li>Place <strong>Interaction ▸ Socket</strong> on the top-level <strong>templates</strong> object layer in Tiled.</li>
@@ -4987,7 +5132,7 @@ Published world layout used by Play Game</code></pre></div>
 <li>Choose <strong>Project ▸ Build</strong>.</li>
 <li>Click <strong>Export</strong> in the <strong>Layout Editor</strong>.</li>
 <li>Start <strong>Play Game</strong> on a fresh save slot.</li>
-<li>Drop or throw the matching carryable into the socket.</li>
+<li>Carry the matching carryable beside the socket and press <strong>Interact</strong> when the prompt says <strong>Put in</strong>, or drop or throw it into the socket.</li>
 <li>Choose <strong>Take</strong> beside a filled socket with <strong>Persist state</strong> off to carry the object again.</li>
 </ol>
 <p>For another room or a shared channel, enter its text <strong>Target id</strong> instead of selecting <strong>Target reference</strong>. <strong>Message on</strong> defaults to <strong>activate</strong> and <strong>Message off</strong> to <strong>deactivate</strong>. A persistent fill saves the socket and target channel before signalling; receivers restore their own channel silently. The object stays gone after saving and reloading. A reversible socket resets with the room; <strong>Take</strong> sends off only when pickup succeeds. <strong>Set flag on</strong> means ever filled and taking never clears it. Leave <strong>Persist key</strong> blank for room plus Tiled object id, or keep a custom key stable after releasing the game. Link <strong>empty</strong> and <strong>filled</strong> art states for the socket; default art dims when filled. A socket holds the remaining bomb fuse time; <strong>Take</strong> resumes it. Use the socket&#x27;s <strong>Socket id</strong> in a sequence gate&#x27;s <strong>Sequence order</strong>; keep <strong>Persist state</strong> off for resettable sequence puzzles. For a staged gate, use <strong>Set flag on</strong> with the gate&#x27;s <strong>Stage flags</strong> and leave <strong>Target id</strong> blank.</p>
@@ -5252,7 +5397,7 @@ Published world layout used by Play Game</code></pre></div>
 </div>
 <h3 id="understand-precedence">Understand precedence<a class="heading-link" href="#understand-precedence" aria-label="Link to this section">#</a></h3>
 <p>Maps begin hidden and uncover the area shown by the gameplay camera, including an entire room when it fits on screen. Scrolling and zoom changes reveal newly visible cells even while the player stands still. A visible neighboring room can appear on the map before the player enters it; preloading alone does not reveal terrain, and hidden-secret rules still apply. Map stations reveal their configured areas, and discovery is saved independently in each slot. The default <code>mode = &quot;nearby&quot;</code> also reveals an optional radius around the player; <code>mode = &quot;room&quot;</code> reveals the whole current room on entry, even beyond the screen. The commented <code>map_discovery_settings.lua</code> controls that extra radius, cell size, and <code>edge_softness</code>: the world-pixel radius that rounds and feathers the fog on both maps. Increase it for softer edges, or set it to <code>0</code> for hard edges; it does not change saved exploration or marker visibility. Tiled markers explicitly marked <code>visible_from_start</code> can still point toward unknown areas.</p>
-<p>Set a unique, permanent <code>game_id</code> in <code>persistence_settings.lua</code> before releasing your game. When left empty, the title in <code>game.project</code> determines the save directory, so changing that title changes the save location. Old shared toolkit saves remain untouched; start with a fresh slot after upgrading. See the <a href="../developer/config/README.md#save-identity-and-upgrades">configuration handbook</a> for preserving a verified older save.</p>
+<p>Set a unique, permanent <code>game_id</code> in <code>persistence_settings.lua</code> before releasing your game. When left empty, the title in <code>game.project</code> determines the save directory, so changing that title changes the save location. Saves in the old shared toolkit folder stay there when the game uses its own save directory. See the <a href="../developer/config/README.md#save-identity-and-upgrades">configuration handbook</a> for preserving a verified older save.</p>
 <p>There is no single override order for every subsystem. Use these rules:</p>
 <div class="table-wrap" role="region" aria-label="Scrollable table">
 <table>
@@ -6207,6 +6352,188 @@ Published world layout used by Play Game</code></pre></div>
 </ol>
 <p>Invincibility blocks ordinary enemy, projectile, contact and non-lethal hazard hits. With hazard returns on, pits return the player without damage. Kill-mode hazards, lethal hits, drowning and damage over time still apply. Speed affects walking and running only, including their air movement; swimming and climbing keep their own speeds. Timers freeze during pause and clear at death or a new player session. <strong>Persistence ▸ Respawns</strong> overrides the catalog default; keep it ticked so a pickup returns after its room unloads and reloads. With Power-ups off, it stays in place and Prepare &amp; Check warns.</p>
 <p><strong>HUD and prompts ▸ Show on screen ▸ Power-ups</strong> controls the name/countdown rows. Check the HUD at 16:9 and 21:9: active rows move the minimap down and expired rows free the space again. Test speed on slopes and ice, then pause and die while a power-up is active.</p>
+<h3 id="colour-restoration">Colour restoration<a class="heading-link" href="#colour-restoration" aria-label="Link to this section">#</a></h3>
+<p>Colour restoration lets the world start grey and regain its original colours as the player collects <strong>Color Orbs</strong> or earns colour rewards. Each channel controls a range of hues, and each level brings that range closer to full colour. Progress is saved separately in each slot. The feature ships off.</p>
+<h4 id="turn-on-colour-restoration">Turn on colour restoration<a class="heading-link" href="#turn-on-colour-restoration" aria-label="Link to this section">#</a></h4>
+<p>Do the following:</p>
+<ol>
+<li>Stop the game in Defold.</li>
+<li>Choose <strong>Project ▸ Reload Editor Scripts</strong>.</li>
+<li>Choose <strong>Project ▸ Game Settings…</strong>.</li>
+<li>Select <strong>Progression</strong>.</li>
+<li>Expand <strong>Colour restoration</strong>.</li>
+<li>Tick <strong>Enabled</strong>.</li>
+<li>Set <strong>Grey world saturation</strong> to <code>0</code> for fully grey, or raise it for a hint of the original colours. <code>1</code> is full saturation. The setting must be at or below every channel’s first level.</li>
+<li>Set <strong>Colour change time</strong> to the number of seconds the picture should take to change after a pickup or reward. The default is <code>1.5</code>. Use <code>0</code> for an instant change.</li>
+<li>Click <strong>Save and Prepare &amp; Check</strong>.</li>
+<li>Choose <strong>Project ▸ Build</strong>.</li>
+<li>Choose <strong>Play Game</strong>.</li>
+<li>Start an empty save slot.</li>
+</ol>
+<h4 id="tune-the-channels">Tune the channels<a class="heading-link" href="#tune-the-channels" aria-label="Link to this section">#</a></h4>
+<p>Do the following:</p>
+<ol>
+<li>Open <code>developer/config/world_colors.lua</code> to edit <code>channels</code>. The supplied red, green and blue channels are ready to try.</li>
+<li>Give each channel a stable id made of lowercase words with single underscores between them, such as <code>moss_green</code>. Leave <code>orb</code> reserved.</li>
+<li>Give each channel a different <code>slot</code> from 1 to 6 to set its display order. Use up to six channels.</li>
+<li>Set <code>name</code> to the name players see.</li>
+<li>Set <code>hue</code> to the centre of the colour range on the hue wheel. Use 0° or 360° for red, 60° for yellow, 120° for green, 180° for cyan, 240° for blue and 270° for purple. Magenta is 300°.</li>
+<li>Set <code>band</code> to the full width of that range in degrees. For evenly spaced channels, divide 360° by the number of channels to make their bands meet. For example, the supplied three channels use bands 120° wide.</li>
+<li>Set <code>softness</code> to the extra degrees on each side where the colour tapers off. Start with the supplied 10°. Wide soft edges can let a restored colour tint neighbouring hues such as yellow or cyan.</li>
+<li>Set <code>levels</code> to one to eight saturation values from lowest to highest, starting at or above <strong>Grey world saturation</strong> and ending at most at <code>1</code>. The list length sets how many upgrades the channel takes. Try <code>{0.55, 0.8, 1}</code> for three steps to full colour. A first level below about <code>0.5</code> can look faded even after the player restores it.</li>
+<li>Set <code>swatch</code> to the display colour, with <code>r</code>, <code>g</code> and <code>b</code> each from <code>0</code> to <code>1</code>. It colours the meter and the built-in orb artwork.</li>
+<li>Set <code>sound</code> to a cue id from <code>developer/config/sound_bank.lua</code> if this channel needs its own milestone cue. A blank or omitted value uses <code>color_restored</code>.</li>
+<li>Save <code>world_colors.lua</code>.</li>
+<li>Choose <strong>Project ▸ Reload Editor Scripts</strong> in Defold.</li>
+<li>Choose <strong>Project ▸ Prepare &amp; Check</strong> to refresh the Tiled channel list and check the supply of levels.</li>
+<li>Reopen <code>MVTK.tiled-project</code> in Tiled with <strong>File ▸ Open File or Project...</strong> to load the updated choices.</li>
+</ol>
+<p>With Grey world saturation at <code>0</code>, hues outside a restored channel’s band and soft edges stay grey. A hue you leave unassigned stays grey throughout unless you give it a channel that the player can restore. Choose bands for the actual colours in your art. Where bands meet, keep the overlap small enough that returning one channel still looks distinct from the next.</p>
+<p>Prepare &amp; Check warns when published placements and authored rewards supply fewer or more levels than a channel uses. Extra sources can support alternate routes. The check assumes players can reach those sources and meet their conditions and costs. Play each route to verify the supply.</p>
+<h4 id="place-a-color-orb">Place a Color Orb<a class="heading-link" href="#place-a-color-orb" aria-label="Link to this section">#</a></h4>
+<p>Do the following:</p>
+<ol>
+<li>Follow <a href="#turn-on-colour-restoration">Turn on colour restoration</a> if the feature is off.</li>
+<li>Select the top-level <strong>templates</strong> layer in Tiled.</li>
+<li>Drag <strong>Color Orb</strong> from the <strong>Templates</strong> panel into the room.</li>
+<li>Resize the orb rectangle to the size you want. Its longer side sets the size of the built-in sprite and pickup area.</li>
+<li>Open the <strong>Properties</strong> panel if it is closed.</li>
+<li>Set <code>channel</code> to the colour the orb restores, such as <code>red</code>.</li>
+<li>Set <code>levels</code> to the number of levels the orb adds. Use a whole number from <code>1</code> to the channel’s maximum. A player can still collect the orb at the maximum.</li>
+<li>Leave <code>orb_id</code> blank to save this pickup by room and Tiled object ID, or give it a stable custom id. Placements with the same id count as the same pickup.</li>
+<li>Set <code>reveal_when</code> (Reveal when) to a <a href="#make-objects-appear-or-disappear-with-story-flags">world-state condition</a>, or leave it blank for an orb that starts visible. The orb becomes visible and collectible in the current room as soon as the condition holds.</li>
+<li>Leave <code>true_color</code> ticked to keep the orb’s colour in a grey world with a flat picture, or clear it to grade the orb with the world.</li>
+<li>Set <code>sound_collect</code> to the pickup cue. The template uses <code>collectible_sparkle</code>. Choose <code>none</code> for a silent pickup sound.</li>
+<li>Leave <code>art_item</code> blank for the built-in shaded orb with a soft halo, or set it to imported catalog art. To use a separate <a href="TILED_OBJECT_ART.md">Object Art placement</a>, set its <code>owner_ref</code> to the orb. The pickup area covers the marker and custom art. Both the built-in orb and custom artwork pulse gently while visible.</li>
+<li>Leave <code>mvtk_template_version</code> at the template’s value.</li>
+<li>Choose <strong>File ▸ Save</strong>.</li>
+<li>Choose <strong>File ▸ Export Current Room</strong>.</li>
+<li>Choose <strong>Project ▸ Reload Editor Scripts</strong> in Defold.</li>
+<li>Choose <strong>Project ▸ Prepare &amp; Check</strong>.</li>
+<li>Choose <strong>Project ▸ Build</strong>.</li>
+<li>Open <strong>Layout Editor</strong> from the title screen.</li>
+<li>Click <strong>Export</strong>.</li>
+<li>Click <strong>Menu</strong> after the export completes.</li>
+<li>Choose <strong>Play Game</strong>.</li>
+<li>Start an empty save slot.</li>
+</ol>
+<p>Prepare &amp; Check bakes the orb as a gameobject instance in the room collection under <code>developer/rooms/collections/</code>. You can select and edit it in Defold. The game uses that placed instance when it loads the room. With the feature off, an untaken, visible orb stays put when the player touches it, and Prepare &amp; Check reports the placement.</p>
+<h4 id="lock-a-room-with-colour-flags">Lock a room with colour flags<a class="heading-link" href="#lock-a-room-with-colour-flags" aria-label="Link to this section">#</a></h4>
+<p>The first level of a channel sets <code>color_&lt;id&gt;</code>. Each level reached also sets <code>color_&lt;id&gt;_&lt;n&gt;</code>. For example, red level 2 sets <code>color_red</code>, <code>color_red_1</code> and <code>color_red_2</code>. The flags come back with the saved channel levels.</p>
+<ul>
+<li>Set a tile layer’s <code>appear_when</code> to <code>color_red_2</code> to make the tiles and their collision appear at once at red level 2. Set <code>remove_when</code> to remove them at once instead.</li>
+<li>Set a <strong>Key</strong>&#x27;s <code>world_state.appear_when</code> to <code>color_red</code> and its <code>world_state.presence_timing</code> to <code>live</code> to make it appear in the current room when red returns. For supported templates without a <code>world_state</code> group, add plain <code>appear_when</code> and <code>presence_timing</code> properties. A <strong>Color Orb</strong> can also use its own <code>reveal_when</code> condition to appear with a fade.</li>
+<li>Set a <strong>Gate</strong>&#x27;s <code>gate_type</code> to <code>staged_gate</code>, its <strong>stages ▸ stage_flags</strong> to <code>color_red_2</code> and <strong>stages ▸ stages_required</strong> to <code>1</code> to open it at red level 2. <a href="#add-switches-and-stations">Add switches and stations</a> explains the gate fields.</li>
+<li>Set a quest step’s <code>complete_when</code> to <code>{flag = &quot;color_red&quot;}</code> in <code>developer/config/quests.lua</code> to complete that step when red returns. See <a href="#make-a-quest">Make a quest</a> for setting up and starting the quest.</li>
+</ul>
+<h4 id="a-wall-that-melts-when-red-returns">A wall that melts when red returns<a class="heading-link" href="#a-wall-that-melts-when-red-returns" aria-label="Link to this section">#</a></h4>
+<p>Do the following:</p>
+<ol>
+<li>Follow <a href="#turn-on-colour-restoration">Turn on colour restoration</a> if the feature is off.</li>
+<li>Open a room the player can reach from the start in Tiled.</li>
+<li>Select a tile layer in the <strong>art</strong> group, such as <code>environment</code>.</li>
+<li>Choose <strong>Layer ▸ New ▸ Tile Layer</strong>.</li>
+<li>Name the new layer <code>red_wall</code>.</li>
+<li>Paint a wall across an existing passage using tiles with collision shapes. Leave the floor on its existing layer and keep the passage clear on other layers.</li>
+<li>Click <strong>Add Property (+)</strong> in the wall layer’s <strong>Properties</strong> panel.</li>
+<li>Enter <code>remove_when</code> in <strong>Property name</strong>.</li>
+<li>Choose <strong>string</strong> from the type list.</li>
+<li>Press <strong>Enter</strong> to add the property.</li>
+<li>Set <code>remove_when</code> to <code>color_red</code>.</li>
+<li>Select the top-level <strong>templates</strong> layer.</li>
+<li>Drag a <strong>Color Orb</strong> onto reachable ground before the wall, with room to walk up to the wall without touching the orb.</li>
+<li>Set the orb’s <code>channel</code> to <code>red</code>.</li>
+<li>Set its <code>levels</code> to <code>1</code>.</li>
+<li>Choose <strong>File ▸ Save</strong>.</li>
+<li>Choose <strong>File ▸ Export Current Room</strong>.</li>
+<li>Choose <strong>Project ▸ Reload Editor Scripts</strong> in Defold.</li>
+<li>Choose <strong>Project ▸ Prepare &amp; Check</strong>.</li>
+<li>Choose <strong>Project ▸ Build</strong>.</li>
+<li>Open <strong>Layout Editor</strong> from the title screen.</li>
+<li>Click <strong>Export</strong>.</li>
+<li>Click <strong>Menu</strong> after the export completes.</li>
+<li>Choose <strong>Play Game</strong>.</li>
+<li>Start an empty save slot.</li>
+<li>Try to cross the passage before touching the orb. The wall blocks it.</li>
+<li>Touch the orb. Red returns and the wall tiles and collision vanish while you’re in the room.</li>
+<li>Walk through the open passage.</li>
+</ol>
+<h4 id="a-boss-that-restores-a-colour">A boss that restores a colour<a class="heading-link" href="#a-boss-that-restores-a-colour" aria-label="Link to this section">#</a></h4>
+<p>Do the following:</p>
+<ol>
+<li>Follow <a href="#turn-on-colour-restoration">Turn on colour restoration</a> if the feature is off.</li>
+<li>Select the placed <strong>Boss</strong> in Tiled.</li>
+<li>Read its <code>boss_id</code> in <strong>Properties</strong>.</li>
+<li>Set <code>boss_id</code> to a stable unique value if it is blank, such as <code>warden</code> for a new boss. Keep any linked boss objects pointed at the same boss.</li>
+<li>Select the arena room’s top-level <strong>templates</strong> layer.</li>
+<li>Drag a <strong>Color Orb</strong> onto reachable ground inside the arena.</li>
+<li>Select the orb’s <code>channel</code>.</li>
+<li>Set the orb’s <code>levels</code>.</li>
+<li>Set <code>reveal_when</code> (Reveal when) to <code>boss_defeated_&lt;boss id&gt;</code>, using the boss’s <code>boss_id</code>, for example <code>boss_defeated_warden</code>.</li>
+<li>Choose <strong>File ▸ Save</strong>.</li>
+<li>Choose <strong>File ▸ Export Current Room</strong>.</li>
+<li>Choose <strong>Project ▸ Reload Editor Scripts</strong> in Defold.</li>
+<li>Choose <strong>Project ▸ Prepare &amp; Check</strong>.</li>
+<li>Choose <strong>Project ▸ Build</strong>.</li>
+<li>Open <strong>Layout Editor</strong> from the title screen.</li>
+<li>Click <strong>Export</strong>.</li>
+<li>Click <strong>Menu</strong> after the export completes.</li>
+<li>Choose <strong>Play Game</strong>.</li>
+<li>Start an empty save slot.</li>
+<li>Enter the arena. The orb is hidden.</li>
+<li>Defeat the boss. The orb appears in the arena after victory registers. In a grouped fight, defeat the whole group.</li>
+<li>Touch the orb to restore the colour.</li>
+</ol>
+<h4 id="give-colour-as-a-reward">Give colour as a reward<a class="heading-link" href="#give-colour-as-a-reward" aria-label="Link to this section">#</a></h4>
+<p>Enter <code>color:&lt;id&gt;[:&lt;levels&gt;]</code> in a reward that accepts grant text. For example, <code>color:red</code> gives one level and <code>color:red:2</code> gives up to two. The count must be a positive whole number within the channel’s configured number of levels. A reward caps at the maximum. A shop or altar offering only a channel already at maximum shows <strong>Owned</strong>. Prepare &amp; Check warns about colour rewards while the feature is off.</p>
+<div class="table-wrap" role="region" aria-label="Scrollable table">
+<table>
+<thead><tr>
+<th>Where</th>
+<th>Reward field</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>Offering Altar in Tiled</td>
+<td><strong>Payout ▸ Reward</strong> (<code>payout.reward</code>)</td>
+</tr>
+<tr>
+<td>Champion enemy in Tiled</td>
+<td><code>rank.champion_reward</code> (<strong>Champion reward</strong>)</td>
+</tr>
+<tr>
+<td>Combat Trial in Tiled</td>
+<td><code>rewards.trial_reward</code> (<strong>Trial reward</strong>)</td>
+</tr>
+<tr>
+<td>Shops, NPC vendors, upgrade stations and skill trainers</td>
+<td>Catalog entry <code>gives</code> in <code>developer/config/shops.lua</code></td>
+</tr>
+<tr>
+<td>Quest turn-in</td>
+<td><code>rewards</code> in <code>developer/config/quests.lua</code></td>
+</tr>
+<tr>
+<td>Achievement</td>
+<td><code>reward</code> in <code>developer/config/achievements.lua</code></td>
+</tr>
+<tr>
+<td>Completed countdown</td>
+<td><code>reward</code> in <code>developer/config/countdowns.lua</code></td>
+</tr>
+<tr>
+<td>Ending</td>
+<td><code>reward</code> in <code>developer/config/game_completion.lua</code>, also editable in <strong>Project ▸ Game Settings… ▸ Ending</strong></td>
+</tr>
+</tbody></table>
+</div>
+<p>Use a placed Color Orb for a boss or chest reward. For a treasure room, put the orb next to the chest so opening the room gives access to both. The chest still gives its collectible drops when opened.</p>
+<h4 id="check-what-the-player-sees-and-hears">Check what the player sees and hears<a class="heading-link" href="#check-what-the-player-sees-and-hears" aria-label="Link to this section">#</a></h4>
+<p>Each gain fades the matching hues toward their new saturation, with the fade held while paused. A milestone shows the level reached, such as <strong>Red restored (1 of 3)</strong>, <strong>Red deepened (2 of 3)</strong> or <strong>Red fully restored</strong>. A reward that skips levels shows one milestone for its resulting level. The milestone cue plays when the notice opens, in addition to the pickup sound if an orb has one. With <strong>Notices</strong> off in <strong>Game Settings ▸ HUD and prompts ▸ Show on screen</strong>, the milestone uses a short toast and plays its cue immediately. A notice without an icon uses the available title width. A shortened title ends in an ellipsis.</p>
+<p>The HUD shows a meter for each channel by default when the feature is on. Each level has one segment. Unrestored segments are tinted with the channel swatch at lower opacity and restored ones use the full swatch. Toggle <strong>Colour meters</strong> under <strong>Game Settings ▸ HUD and prompts ▸ Show on screen</strong>. To resize the meters, edit <code>colors.meter_size</code> in <code>developer/config/hud_layout.lua</code>. <code>colors.meter_gap</code>, <code>colors.segment_gap</code> and <code>colors.track_alpha</code> set the spacing and empty-segment opacity. The meters use the HUD&#x27;s dark message backing by default. Set <code>colors.plate_enabled</code> to <code>false</code> to hide the backing, use <code>colors.plate_color</code> to override its colour and opacity, or adjust the inset with <code>colors.plate_padding</code>.</p>
+<p>After the first colour gain, <strong>Journal ▸ Records ▸ Colours</strong> shows current and maximum levels for all channels. New Game+ resets colours by default. To carry the levels and their flags, tick <strong>Carry colour levels</strong> under <strong>Game Settings ▸ Progression ▸ New Game+</strong>. That option appears when colour restoration is enabled. Orbs can be taken again in the new cycle.</p>
+<p>To count orbs toward the completion percentage, tick <strong>Enabled</strong> in <strong>Game Settings ▸ Progression ▸ Completion</strong> and give <code>categories.colors.weight</code> a positive weight in <code>developer/config/completion_tracking.lua</code>. It starts at <code>0</code>. The Colours completion category counts Color Orbs in published rooms while colour restoration is enabled. An orb picked up at maximum counts too. Colour levels earned directly from reward text are separate from orb counts.</p>
+<p>Test your own rooms in grey. Give hazards a different shape or brightness from safe ground so the player can tell them apart before any colour returns. The player sprite is graded with the world, and the HUD stays in full colour. <strong>Danger shapes keep their colour</strong> is on by default in <strong>Game Settings ▸ Progression ▸ Colour restoration</strong>, so boss warnings and active danger shapes stay in colour when you enable restoration. With <strong>Curvature</strong> at <code>0</code> in <strong>Game Settings ▸ Display ▸ Retro screen</strong>, a true-colour sprite draws over other world sprites, including the player, and outside dark-room shading. With <strong>Curvature</strong> above <code>0</code>, it is graded with the world. On a device that cannot use the scene render target, the world keeps its colours.</p>
 <h3 id="save-slot-cards-copy-and-delete">Save slot cards, copy and delete<a class="heading-link" href="#save-slot-cards-copy-and-delete" aria-label="Link to this section">#</a></h3>
 <p>Each save slot card on the <strong>Play Game</strong> screen shows the slot&#x27;s region name with its colour from <code>biomes.lua</code>, then a line of summary fields, for example <code>63%   2h 14m   Bosses 3</code>. A save made before summaries existed, or one not yet saved in play, shows its play time and last-saved date instead. Players press <strong>X</strong> (or <strong>Delete</strong>) to delete a slot and <strong>C</strong> (or <strong>RB</strong>) to copy one onto another slot; both ask for a confirmation that starts on <strong>No</strong>. A copy keeps the replaced save in the target slot&#x27;s backup.</p>
 <p>To show or hide the cards&#x27; summaries and the copy action:</p>

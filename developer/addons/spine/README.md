@@ -31,15 +31,24 @@ When updating the bundled player from another toolkit copy, keep the rig, visual
 
 Game Settings saves and **Prepare & Check** keep both add-on collections and the core bone-collider sizes in sync with **Player Size**, even while the add-on is off. Keep `developer/config/player_resources_generated.lua`: it records the previous geometry so later saves do not apply the same scale twice. For a custom player without that history, save its current size in Game Settings before changing the baseline size.
 
-For a replacement rig, map gameplay animations through `player.animation_overrides` in `developer/config/game_config.lua`, review `player.spine_physics.bone_map` in that file, and check the bone names in `developer/config/combat_config.lua`. Keep Spine authoring originals outside the toolkit. The helper `player/rig/fix_spinejson.py` can flatten attachment references and bake a root scale into a JSON export. Run it with explicit `--images-dir`, `--output` and `--scale` options for your own rig; its defaults target the bundled Buck files. It checks the existing loose PNG set and does not create the images.
+With bone physics enabled, set **Hurtbox half-width (world px)**, **Hurtbox half-height (world px)**, and **Hurtbox centre above body bone (world px)** in **Project ▸ Game Settings… ▸ Player art ▸ Size and body**. Enter pixels at Player Size 1.00. A half size of 0 keeps that standard dimension, and an offset of 0 centres the box on the body bone. Positive offsets move it up and negative offsets move it down. The box follows the body bone and determines where enemies and hazards can hit, as well as when the hero overlaps pickups, ladders, water, and sensors.
+
+For a replacement rig, map gameplay animations through `player.animation_overrides` in `developer/config/game_config.lua`, review `spine_physics.bone_map` in `developer/config/player_settings.lua`, and check the bone names in `developer/config/combat_config.lua`. Keep Spine authoring originals outside the toolkit. The helper `player/rig/fix_spinejson.py` can flatten attachment references and bake a root scale into a JSON export. Run it with explicit `--images-dir`, `--output` and `--scale` options for your own rig; its defaults target the bundled Buck files. It checks the existing loose PNG set and does not create the images.
 
 ## Add a Spine boss
 
 1. Turn the add-on on. Add your skeleton, images, atlas, `.spinescene` and `.spinemodel` under `developer/addons/spine/bosses/<your_boss>/`. Use `/developer/addons/spine/materials/spine.material` for the Spine model's material.
 2. In Defold, open `developer/game/prefabs/boss_runtime.go` and add a Spine Model component with a unique ID, such as `spine_my_boss`. To try the placeholder, point it at `/developer/addons/spine/bosses/boss_placeholder/boss_placeholder.spinemodel`.
 3. Add that component ID to `visual_components` in `developer/config/boss_visuals.lua`.
-4. In the matching entry in `developer/config/boss_types.lua`, set `boss_visual_type = "spine"` and `visual_component = "spine_my_boss"`. Give the rig the clips listed in `developer/config/boss_animations.lua`, or adapt that configuration to your clips. Check the boss object's Tiled properties too: per-object values override its preset.
-5. Place the boss through the supported Tiled templates, export, and run Prepare & Check. Tiled objects remain baked gameobject instances in the room collection.
+4. In the matching entry in `developer/config/boss_types.lua`, set `boss_visual_type = "spine"` and `visual_component = "spine_my_boss"`.
+5. Give the rig an `idle` loop and the attack clips your fight uses. Use the slots in `developer/config/boss_animations.lua` or map those slots to your clip names. Supply `move` for locomotion and `hit` and `defend` for those reactions when used. For each attack that should wind up during its warning, set its strike time on the boss type, for example `clips = {attack_1 = {windup = 0.25}}`. Count seconds from the start of the clip to the strike.
+6. Add any optional poses your fight uses. The warning uses `idle` by default, or you can give `warning_animation` its own pose. Set `intro_animation` for an entrance. Use `transition.animation` in a type's phase for a phase change. Stagger uses the `hit` slot by default. For a separate stagger pose, map `stagger` to its clip in `developer/config/boss_animations.lua`.
+7. Map a `death` clip for a visible defeat. The Spine death clip plays once and holds its last pose if it finishes before the actor is removed. Set `death_cleanup_delay` on the boss type to give it time to play and hold.
+8. To follow an animated bone, enable **Create Go Bones** on the Spine Model. Set `hurtbox.bone` to the exact bone name and give `hurtbox` a width and height in world pixels. Defold creates one extra gameobject per bone, and the boss gets a separate hurtbox. A missing bone falls back to the boss origin.
+9. Place the **Boss** in Tiled. Leave `visuals.boss_visual_type` and `visuals.intro_animation` at `inherit` and `visuals.visual_component` blank to use the type's settings. Set the placed fields to override them.
+10. Choose **File ▸ Export Current Room** in Tiled.
+11. Choose **Project ▸ Reload Editor Scripts** in Defold.
+12. Choose **Project ▸ Prepare & Check**. The placed Boss appears as an editable gameobject in the baked room collection.
 
 The shared boss prefab has no Spine component by default. The placeholder is an example resource, not an automatically enabled boss.
 

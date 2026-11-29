@@ -6,6 +6,7 @@ local M = {}
 local MSG_SET_STATE = hash("anim.set_state")
 local MSG_PLAY_ONCE = hash("anim.play_once")
 local MSG_SET_FACING= hash("anim.set_facing")
+local MSG_HOLD = hash("anim.hold")
 
 local function to_url(u)
   if type(u) == "userdata" or type(u) == "table" then return u end
@@ -21,6 +22,7 @@ function M.set_state(url_or_nil, state, opts)
     if opts.force ~= nil then msgtbl.force = opts.force and true or false end
     if opts.blend then msgtbl.blend = tonumber(opts.blend) end -- spine only
     if opts.loop ~= nil then msgtbl.loop = opts.loop and true or false end -- spine override
+    if opts.state_managed ~= nil then msgtbl.state_managed = opts.state_managed == true end
   end
   msg.post(url, MSG_SET_STATE, msgtbl)
 end
@@ -29,8 +31,13 @@ function M.play_once(url_or_nil, state, opts)
   local url = to_url(url_or_nil)
   local msgtbl = { state = state }
   if opts and opts.blend then msgtbl.blend = tonumber(opts.blend) end
+  if opts then msgtbl.playback_rate = opts.playback_rate end
   msgtbl.once = true
   msg.post(url, MSG_PLAY_ONCE, msgtbl)
+end
+
+function M.hold(url, held)
+  msg.post(to_url(url), MSG_HOLD, { held = held == true })
 end
 
 function M.set_facing(url_or_nil, dir)

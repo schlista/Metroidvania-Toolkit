@@ -26,6 +26,13 @@ local function tile_height()
     return tonumber(TileSettings.height or TileSettings.tile_height or TileSettings.size) or 64
 end
 
+-- The skin's distance from the actor's origin down to its feet at scale 1. Every
+-- floor probe below and the body's scaling in enemy.script measure from it.
+function M.skin_feet(self)
+    local skin = Skins.skins[self.skin] or Skins.skins.default or {}
+    return skin.feet or 40
+end
+
 -- Terrain queries and tuning shared by actors with different body shapes.
 function M.cast(x1, y1, x2, y2, z, raycast, options)
     local from, to = vmath.vector3(x1, y1, z), vmath.vector3(x2, y2, z)
@@ -132,9 +139,12 @@ function M.apply(self, dt, raycast)
     -- Upward travel passes through one-way platforms. All landings sweep down
     -- to prevent tunnelling at high fall speeds.
     if vel.y <= 0 then
-        local hit = cast(next_x, floor_y + clearance, next_x, next_floor)
-        if SurfaceClassifier.is_ground_collision(hit) and hit.position.y <= floor_y + clearance then
-            vel.y = (hit.position.y - floor_y) / dt
+        -- Start one ground skin above the physical feet. Box2D misses a
+        -- surface at the start of the ray, even when the box rests on it.
+        local probe_y = floor_y + 2 * clearance
+        local hit = cast(next_x, probe_y, next_x, next_floor)
+        if SurfaceClassifier.is_ground_collision(hit) and hit.position.y <= probe_y then
+            vel.y = math.min(hit.position.y - floor_y, clearance) / dt
             self._vy, self._airborne, self._forced_airborne = 0, false, false
             return true
         end
@@ -196,15 +206,16 @@ function M.land_live(self, dt, reference_x, reference_y, reference_drop, raycast
             vmath.vector3(at_x, to_y, pos.z), SurfaceClassifier.RAYCAST.GROUND)
     end
     local floor_y = pos.y - gap
-    local hit = cast(x, floor_y + clearance, floor_y + vel.y * dt)
-    if not SurfaceClassifier.is_ground_collision(hit) or hit.position.y > floor_y + clearance then return false end
+    local probe_y = floor_y + 2 * clearance
+    local hit = cast(x, probe_y, floor_y + vel.y * dt)
+    if not SurfaceClassifier.is_ground_collision(hit) or hit.position.y > probe_y then return false end
     if not require("mvtk.prefabs.passenger_carrier").is_moving_body(hit.id) then
         local reference_floor = reference_y - gap
-        local future = cast(reference_x, reference_floor + clearance, reference_floor + reference_drop)
+        local future = cast(reference_x, reference_floor + 2 * clearance, reference_floor + reference_drop)
         if not SurfaceClassifier.is_ground_collision(future) or future.id ~= hit.id
             or future.group ~= hit.group or future.position.y ~= hit.position.y then return false end
     end
-    vel.y = (hit.position.y - floor_y) / dt
+    vel.y = math.min(hit.position.y - floor_y, clearance) / dt
     self._vy, self._airborne, self._forced_airborne = 0, false, false
     return true
 end

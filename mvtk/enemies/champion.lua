@@ -45,6 +45,7 @@ end
 function Champion:reset(actor, reason)
     self:release(actor, reason)
     actor.health = actor.max_health
+    if actor.spawn_id and actor._publish_health then actor:_publish_health() end
     actor.stunned_t, actor.poise = 0, 0
     if actor.vel then actor.vel.x, actor.vel.y = 0, 0 end
     require("mvtk.enemies.decision_clock").reset(actor)

@@ -330,9 +330,41 @@ local function rasterize_circle(out, position, radius, color)
     end
 end
 
+local function set_vector(vector, x, y, z, w)
+    vector.x, vector.y, vector.z, vector.w = x, y, z, w
+    return vector
+end
+
+local function set_grade_channel(vector, channel)
+    return set_vector(vector, channel.x, channel.y, channel.z, channel.w)
+end
+
+local function set_post_constants(self, post)
+    local cb, vectors = self.post_cb, self.post_vectors
+    cb.tone = set_vector(vectors.tone, post.brightness, post.inv_gamma, post.saturation, 0)
+    cb.tint = set_vector(vectors.tint, post.tint_r, post.tint_g, post.tint_b, post.tint_strength)
+    cb.crt = set_vector(vectors.crt, post.scanlines, post.scanline_count, post.curvature, post.vignette)
+    cb.grade = set_vector(vectors.grade, post.grade_count, post.grade_base, post.grade_base_only and 1 or 0, 0)
+    local channels = post.grade_channels
+    cb.grade_ch1 = set_grade_channel(vectors[1], channels[1])
+    cb.grade_ch2 = set_grade_channel(vectors[2], channels[2])
+    cb.grade_ch3 = set_grade_channel(vectors[3], channels[3])
+    cb.grade_ch4 = set_grade_channel(vectors[4], channels[4])
+    cb.grade_ch5 = set_grade_channel(vectors[5], channels[5])
+    cb.grade_ch6 = set_grade_channel(vectors[6], channels[6])
+end
+
 function init(self)
-    self.predicates = create_predicates("tile", "sprite", "glow", "gui", "particle", "particlefx", "model", "debug_text", "fullscreen_quad", "light_mask")
+    self.predicates = create_predicates("tile", "sprite", "true_color", "glow", "gui", "particle", "particlefx", "model", "debug_text", "fullscreen_quad", "light_mask")
     self.targets = {}
+    self.scene_target_options = { transient = { graphics.BUFFER_TYPE_DEPTH_BIT } }
+    self.scene_clear_buffers = { [graphics.BUFFER_TYPE_DEPTH_BIT] = 1 }
+    self.scene_viewport = { x = 0, y = 0 }
+    self.post_draw_options = {}
+    self.post_vectors = {
+        tone = vmath.vector4(), tint = vmath.vector4(), crt = vmath.vector4(), grade = vmath.vector4(),
+    }
+    for i = 1, 6 do self.post_vectors[i] = vmath.vector4() end
 
     -- All projections render inside the fitted design viewport. Legacy messages
     -- or send a message to the render script to change projection:
@@ -371,13 +403,16 @@ function update(self)
     local draw_options_world = set_camera_world(state)
     local post = PostFx.frame()
     local scene = post and RenderTargets.ensure(self.targets, "scene", state.rect.w, state.rect.h, SCENE)
+    local tc = PostFx.true_color()
+    local late = tc and scene and post.curvature == 0
     state.world_target = scene or nil
     if scene then
-        render.set_render_target(scene, { transient = { graphics.BUFFER_TYPE_DEPTH_BIT } })
+        render.set_render_target(scene, self.scene_target_options)
         render.set_viewport(0, 0, state.rect.w, state.rect.h)
-        render.clear({ [graphics.BUFFER_TYPE_COLOR0_BIT] = state.clear_buffers[graphics.BUFFER_TYPE_COLOR0_BIT],
-            [graphics.BUFFER_TYPE_DEPTH_BIT] = 1 })
-        state.world_viewport = { x = 0, y = 0, w = state.rect.w, h = state.rect.h }
+        self.scene_clear_buffers[graphics.BUFFER_TYPE_COLOR0_BIT] = state.clear_buffers[graphics.BUFFER_TYPE_COLOR0_BIT]
+        render.clear(self.scene_clear_buffers)
+        self.scene_viewport.w, self.scene_viewport.h = state.rect.w, state.rect.h
+        state.world_viewport = self.scene_viewport
     else
         if post then PostFx.mark_unsupported() end
         render.set_viewport(state.rect.x, state.rect.y, state.rect.w, state.rect.h)
@@ -402,6 +437,9 @@ function update(self)
     set_premultiplied_alpha_blend()
     render.draw(predicates.tile, draw_options_world)
     render.draw(predicates.sprite, draw_options_world)
+    -- Always drawn here unless it is drawn after the composite below: a sprite that uses the
+    -- true-colour material must stay visible while colour restoration is off.
+    if not late then render.draw(predicates.true_color, draw_options_world) end
     render.draw(predicates.particle, draw_options_world)
     render.draw(predicates.particlefx, draw_options_world)
     draw_light_mask(self, state, predicates, draw_options_world)
@@ -414,13 +452,12 @@ function update(self)
         render.set_viewport(state.rect.x, state.rect.y, state.rect.w, state.rect.h)
         render.disable_state(graphics.STATE_BLEND)
         if not self.post_cb then self.post_cb = render.constant_buffer() end
-        self.post_cb.tone = vmath.vector4(post.brightness, post.inv_gamma, post.saturation, 0)
-        self.post_cb.tint = vmath.vector4(post.tint_r, post.tint_g, post.tint_b, post.tint_strength)
-        self.post_cb.crt = vmath.vector4(post.scanlines, post.scanline_count, post.curvature, post.vignette)
-        RenderTargets.composite(predicates.fullscreen_quad, "post_fx", "scene", scene, self.post_cb)
+        set_post_constants(self, post)
+        RenderTargets.composite(predicates.fullscreen_quad, "post_fx", "scene", scene, self.post_cb, self.post_draw_options)
         render.enable_state(graphics.STATE_BLEND)
     end
 
+    if late then render.draw(predicates.true_color, draw_options_world) end
     render.draw_debug3d()
 
     -- render GUI

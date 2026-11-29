@@ -17,13 +17,22 @@ go.property("persist_state", false)
 go.property("persist_key", "")
 go.property("set_flag_on", "")
 
+-- What the socket offers the player: "take" (Take its object back, reversible sockets), "place" (empty: a place
+-- that takes what he carries, offered only while he carries something it accepts, mvtk/player/carry.lua), or
+-- nothing (false).
 local function interaction(self, enabled)
+    if enabled == true then enabled = "take" end
     if self.registered == enabled then return end
+    if self.registered then PU.unregister_interaction() end
     self.registered = enabled
-    if enabled then
-        local cfg = require("mvtk.core.util").require_config("developer.config.interaction")
+    if not enabled then return end
+    local cfg = require("mvtk.core.util").require_config("developer.config.interaction")
+    if enabled == "take" then
         PU.register_interaction({key="interaction.take"}, cfg.default_range, cfg.default_priority, nil, true)
-    else PU.unregister_interaction() end
+    else
+        PU.register_interaction({key="interaction.put_in"}, cfg.default_range, cfg.default_priority, nil, false,
+            {carry_target = true, accepts = self.accepts, accepts_id = self.accepts_id})
+    end
 end
 
 local function emit(self, on)
@@ -49,6 +58,7 @@ function init(self)
     self.filled = self.persist_state and State.read_own(Flags, self.persist_key) == true
     Presentation.set_state_fallbacks(require("developer.config.object_art").socket_state_fallbacks)
     Presentation.restore(self.filled and "filled" or "empty")
+    if not self.filled then interaction(self, "place") end
 end
 
 function on_message(self, message_id, message, sender)
@@ -73,7 +83,7 @@ function on_message(self, message_id, message, sender)
         return true
     elseif message_id == hash("socket_taken") and self.filled and not self.persist_state and sender == self.object then
         self.filled, self.object = false, nil
-        interaction(self, false)
+        interaction(self, "place")
         emit(self, false)
     end
 end

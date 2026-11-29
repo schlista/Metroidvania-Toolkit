@@ -286,6 +286,7 @@ function init(self)
             "bar_name",
             "boss_visual_type",
             "visual_component",
+            "intro_animation",
             "status_immune",
             "weak_to",
             "resist_to",

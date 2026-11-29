@@ -4,6 +4,9 @@
 local Flags = require "mvtk.core.flags"
 local PU = require "mvtk.prefabs.prefab_utils"
 local TiledProxy = require "mvtk.prefabs.tiled_proxy_util"
+local PresenceHold = require "mvtk.world.presence_hold"
+
+local PARTS = {{url = "#sprite", probe = "tint"}, {url = "#co", probe = "mass"}}
 
 local DEFAULT_LABEL = {key="interaction.read"}
 local DEFAULT_MODE = "toast"
@@ -26,7 +29,8 @@ go.property("sound_id", "")
 
 local function update_label(self)
     local label = self.label_str or DEFAULT_LABEL
-    PU.update_interaction_label(require("mvtk.ui.menu_text").default(label, "interaction.read"))
+    -- A late update on a used sign recreates its entry at the original priority.
+    PU.update_interaction_label(require("mvtk.ui.menu_text").default(label, "interaction.read"), nil, 0)
 end
 
 local function apply_props(self, props)
@@ -93,6 +97,7 @@ function init(self)
     if authored then apply_props(self, authored) end
 
     PU.register_interaction(require("mvtk.ui.menu_text").default(self.label_str, "interaction.read"), self.range, 4, nil, true)
+    PresenceHold.adopt(self, PARTS)
 end
 
 function final(self)
@@ -100,6 +105,7 @@ function final(self)
 end
 
 function on_message(self, message_id, message, sender)
+    if PresenceHold.on_message(self, message_id, message, PARTS) then return end
     if message_id == hash("apply_tiled_props") and message and message.properties then
         apply_props(self, message.properties)
         return

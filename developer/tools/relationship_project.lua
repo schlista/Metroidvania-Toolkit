@@ -46,6 +46,85 @@ function M.json(value)
     return '{' .. table.concat(parts,',') .. '}'
 end
 
+-- The names of the objects in a Spine JSON's top-level array `key` ("bones", "ik"), or nil when the JSON has
+-- none. Brackets and strings are found with string.find (no frontier patterns: the editor's LuaJ cannot run
+-- them), so a large rig is not walked character by character.
+local function top_level_names(json, key)
+    local depth, i, n, open = 0, 1, #json, nil
+    local quoted = '"' .. key .. '"'
+    while i <= n do
+        local at, _, c = json:find('([%[%]{}"])', i)
+        if not at then return nil end
+        if c == '"' then
+            if depth == 1 and json:sub(at, at + #quoted - 1) == quoted then
+                local _, stop = json:find('^' .. quoted .. '%s*:%s*%[', at)
+                if stop then open = stop; break end
+            end
+            -- Past the string: the next quote that no backslash escapes.
+            local j = at + 1
+            while true do
+                local q, _, e = json:find('(["\\])', j)
+                if not q then return nil end
+                if e == "\\" then j = q + 2 else i = q + 1; break end
+            end
+        else
+            depth = depth + ((c == "{" or c == "[") and 1 or -1)
+            i = at + 1
+        end
+    end
+    if not open then return nil end
+    local level, close = 0, nil
+    i = open
+    while i <= n do
+        local at, _, c = json:find('([%[%]{}"])', i)
+        if not at then return nil end
+        if c == '"' then
+            local j = at + 1
+            while true do
+                local q, _, e = json:find('(["\\])', j)
+                if not q then return nil end
+                if e == "\\" then j = q + 2 else i = q + 1; break end
+            end
+        else
+            level = level + ((c == "[" or c == "{") and 1 or -1)
+            i = at + 1
+            if level == 0 then close = at; break end
+        end
+    end
+    if not close then return nil end
+    local names = {}
+    for name in json:sub(open, close):gmatch('"name"%s*:%s*"([^"]*)"') do names[name] = true end
+    return names
+end
+
+-- The Spine hero's rig, for content checks that name one of its bones or IK constraints: the Spine player
+-- factory's collection, its spine_visual instance's "spine" component, that model's Spine scene and the
+-- scene's Spine JSON. Returns {file=, names={[bone]=true}, ik={[constraint]=true}} or nil and why.
+-- read(path) gives a project-relative file's text or nil. Protobuf text is read by field name.
+M.SPINE_HERO_FACTORY = "developer/game/player/player_spine_factory.collectionfactory"
+function M.spine_hero_bones(read)
+    local function file(path)
+        if type(path) ~= "string" or path == "" then return nil end
+        return read((path:gsub("^/+", ""))), (path:gsub("^/+", ""))
+    end
+    local factory = file(M.SPINE_HERO_FACTORY)
+    local collection_path = factory and factory:match('prototype:%s*"([^"]+)"')
+    local collection = file(collection_path)
+    if not collection then return nil, "no Spine player collection" end
+    local visual_path = collection:match('id:%s*"spine_visual"%s*prototype:%s*"([^"]+)"')
+    local visual = file(visual_path)
+    local model_path = visual and visual:match('id:%s*"spine"%s*component:%s*"([^"]+)"')
+    local model = file(model_path)
+    local scene_path = model and model:match('spine_scene:%s*"([^"]+)"')
+    local scene = file(scene_path)
+    local json_path = scene and scene:match('spine_json:%s*"([^"]+)"')
+    local json, json_file = file(json_path)
+    if not json then return nil, "the Spine hero's model, scene or JSON could not be read" end
+    local names = top_level_names(json, "bones")
+    if not names then return nil, "the Spine JSON has no bones" end
+    return { file = json_file, names = names, ik = top_level_names(json, "ik") or {} }
+end
+
 function M.check(opts)
     opts=opts or {}
     local root=opts.root or "."
@@ -62,8 +141,8 @@ function M.check(opts)
         return text
     end})
     local source_complete=true
-    local function issue(code,path,message)
-        diagnostics[#diagnostics+1]={severity="error",code=code,file=path,
+    local function issue(code,path,message,severity)
+        diagnostics[#diagnostics+1]={severity=severity or "error",code=code,file=path,
             message=message,fix="Correct the file, export the room from Tiled, then run Prepare & Check."}
     end
     local function read_table(path)
@@ -265,6 +344,10 @@ function M.check(opts)
     if goals and creator and creator.published then goals=require("mvtk.core.creator_settings_model").merge(goals,(creator.overrides or {}).goals or {}) end
     local shops=optional_table("developer/config/shops.lua")
     local upgrades=optional_table("developer/config/upgrades.lua")
+    local world_colors=optional_table("developer/config/world_colors.lua") or {}
+    if creator and creator.published then
+        world_colors=require("mvtk.core.creator_settings_model").merge(world_colors,(creator.overrides or {}).world_colors or {})
+    end
     local grant_env=require("mvtk.game.grant_spec").authoring_env({
         -- Preflight must permit rebuilding stale generated ids. The validation
         -- stage after generation reads the new census and checks grants fully.
@@ -275,7 +358,7 @@ function M.check(opts)
         collectible_types=optional_table("developer/config/collectible_types.lua"), abilities=abilities,
         key_ids=require "mvtk.core.key_ids", hud_layout=optional_table("developer/config/hud_layout.lua"),
         creator_settings=creator, reward_text=optional_table("developer/config/reward_text.lua"),
-        leveling=leveling,
+        leveling=leveling, world_colors=world_colors,
         currency_format=require "mvtk.core.currency_format"})
     if tracking and creator and creator.published then
         tracking=require("mvtk.core.creator_settings_model").merge(tracking,(creator.overrides or {}).completion_tracking or {})
@@ -291,22 +374,23 @@ function M.check(opts)
         end
     end
     if achievements then
-        for _,err in ipairs(require("mvtk.game.progression.achievement_rules").validate(achievements,require("mvtk.core.game_events").EVENTS,grant_env,tracking,loaded and ending or {enabled=false})) do
-            issue("invalid_achievement","developer/config/achievements.lua",err)
-        end
+        local errors,warnings=require("mvtk.game.progression.achievement_rules").validate(achievements,require("mvtk.core.game_events").EVENTS,grant_env,tracking,loaded and ending or {enabled=false})
+        for _,err in ipairs(errors) do issue("invalid_achievement","developer/config/achievements.lua",err) end
+        for _,warning in ipairs(warnings or {}) do issue("grant_color_off","developer/config/achievements.lua",warning,"warning") end
     end
     if quests then
-        for _,err in ipairs(require("mvtk.game.quests.quest_rules").validate(quests,grant_env)) do
-            issue("invalid_quest","developer/config/quests.lua",err)
-        end
+        local errors,warnings=require("mvtk.game.quests.quest_rules").validate(quests,grant_env)
+        for _,err in ipairs(errors) do issue("invalid_quest","developer/config/quests.lua",err) end
+        for _,warning in ipairs(warnings or {}) do issue("grant_color_off","developer/config/quests.lua",warning,"warning") end
     end
     if goals then
         for _,err in ipairs(require("mvtk.game.goal_rules").validate(goals,{abilities=abilities and abilities.abilities})) do
             issue("invalid_goal","developer/config/goals.lua",err)
         end
     end
+    local game_config=optional_table("developer/config/game_config.lua")
     local effective=Checks.effective_settings({
-        game_config=optional_table("developer/config/game_config.lua"),
+        game_config=game_config,
         fragments=optional_table("developer/config/fragments.lua"),
         healing=optional_table("developer/config/healing.lua"),
         ability_defaults=optional_table("developer/config/ability_defaults.lua"),
@@ -332,8 +416,62 @@ function M.check(opts)
             issue("pickup_metadata_unavailable",dir,tostring(pickup_result))
         end
     end
-    local checks_ok,check_ds=pcall(Checks.validate,index,{pickup_index=pickup_index,item_art=item_art,object_art=optional_table("developer/config/object_art.lua"),loot_table_origins=loot_table_origins,accessibility=optional_table("developer/config/accessibility.lua"),player=effective.player,abilities=effective.abilities,max_energy=effective.max_energy,
-        tile_settings=optional_table("developer/config/tile_settings.lua"),world_lint=optional_table("developer/config/world_lint.lua"),
+    local FlagLedger=require "developer.tools.flag_ledger"
+    local grants={}
+    for catalog_id,catalog in pairs((shops or {}).catalogs or {}) do
+        for _,entry in ipairs(catalog.entries or {}) do
+            local set_flags={}
+            if entry.set_flag and entry.set_flag~="" then set_flags[entry.set_flag]=true end
+            local uses = entry.stock == nil and math.huge or (tonumber(entry.stock) or 0)
+            grants[#grants+1]={give=entry.gives,set_flags=set_flags,catalog=catalog_id,color_uses=uses,
+                location={file="developer/config/shops.lua",property="catalogs."..catalog_id..".entries."..entry.id}}
+        end
+    end
+    for id,row in pairs(type((achievements or {}).achievements)=="table" and achievements.achievements or {}) do
+        if type(row)=="table" and row.reward then
+            grants[#grants+1]={give=row.reward,once_key="achievement:"..tostring(id),
+                color_uses=achievements.enabled == true and 1 or 0,
+                location={file="developer/config/achievements.lua",property=tostring(id)..".reward"}}
+        end
+    end
+    for id,row in pairs(type((quests or {}).quests)=="table" and quests.quests or {}) do
+        if type(row)=="table" then
+            grants[#grants+1]={give=row.rewards or {},once_key="quest:"..tostring(id),
+                color_uses=quests.enabled == true and 1 or 0,
+                location={file="developer/config/quests.lua",property="quests."..tostring(id)..".rewards"}}
+        end
+    end
+    local PresenceCondition = require "mvtk.world.presence_condition"
+    for id,row in pairs(type((countdowns or {}).countdowns)=="table" and countdowns.countdowns or {}) do
+        if type(row)=="table" and type(row.reward)=="string" and row.reward:find("%S") then
+            grants[#grants+1]={give=row.reward,once_key="countdown:"..tostring(id),
+                countdown=id,auto_start=not PresenceCondition.is_blank(row.start_when),
+                location={file="developer/config/countdowns.lua",property="countdowns."..tostring(id)..".reward"}}
+        end
+    end
+    local flag_ds,color_grant_levels=FlagLedger.check(index,{abilities=abilities,dialogues=dialogues,dialogue_origin=dialogue_origin,bosses=bosses,shops=shops,grants=grants,achievements=achievements,quests=quests,goals=goals,countdowns=countdowns,crafting=crafting,extras=extras,
+        cutscene_settings=cutscene_settings,cutscenes=cutscenes, leveling=leveling,
+        world_colors=world_colors,published_rooms=opts.published_rooms,
+        completion=loaded and ending or nil, tutorials=optional_table("developer/config/tutorial_popups.lua"),
+        map_icons=map_icons,biomes=optional_table("developer/config/biomes.lua"),map_properties=map_properties,
+        secrets=optional_table("developer/config/secret_rooms.lua"),npc_types=optional_table("developer/config/npc_types.lua"),
+        collectible_types=optional_table("developer/config/collectible_types.lua")},
+        optional_table("developer/config/world_lint.lua"))
+    -- The grapple rope's hand bone and aimed IK constraints are checked against the Spine hero's rig, read
+    -- only when one is named.
+    local player_actions=optional_table("developer/config/player_actions.lua")
+    local function rope_setting(key)
+        local value=((effective.player or {}).grapple or {})[key]
+        if value==nil then value=((player_actions or {}).grapple or {})[key] end
+        return value
+    end
+    local rope_bone, rope_aim=rope_setting("rope_hand_bone"), rope_setting("rope_aim_ik")
+    local spine_hero_rig
+    if (type(rope_bone)=="string" and rope_bone~="") or (type(rope_aim)=="table" and rope_aim[1]~=nil) then
+        spine_hero_rig=M.spine_hero_bones(function(path) return get(root .. "/" .. path) end)
+    end
+    local checks_ok,check_ds=pcall(Checks.validate,index,{pickup_index=pickup_index,spine_hero_rig=spine_hero_rig,item_art=item_art,object_art=optional_table("developer/config/object_art.lua"),loot_table_origins=loot_table_origins,accessibility=optional_table("developer/config/accessibility.lua"),player=effective.player,abilities=effective.abilities,max_energy=effective.max_energy,
+        tile_settings=optional_table("developer/config/tile_settings.lua"),world_lint=optional_table("developer/config/world_lint.lua"),game_config=game_config,
         random_drops=random_drops,charms=charms,weapons=weapons,powerups=powerups,bestiary=bestiary,world_census=optional_table("developer/config/world_census_generated.lua"),
         shops=shops,upgrades=upgrades,items=grant_env.items,
         npc_types=optional_table("developer/config/npc_types.lua"),
@@ -347,6 +485,7 @@ function M.check(opts)
         boss_movesets=optional_table("developer/config/boss_movesets.lua") or {},
         boss_behaviors=optional_table("developer/config/boss_behaviors.lua"),
         boss_defaults=optional_table("developer/config/boss_defaults.lua") or {},
+        sound_bank=optional_table("developer/config/sound_bank.lua") or {},
         status_effects=optional_table("developer/config/status_effects.lua"),
         boss_ui=optional_table("developer/config/boss_ui.lua"),
         cutscene_settings=cutscene_settings,cutscenes=cutscenes,default_bindings=default_bindings,dialogues=dialogues,
@@ -358,51 +497,18 @@ function M.check(opts)
         movement_zone_types=optional_table("developer/config/movement_zone_types.lua"),
         gate_types=optional_table("developer/config/gate_types.lua"),
         map_icons=map_icons,
-        player_actions=optional_table("developer/config/player_actions.lua"),
+        player_actions=player_actions,
         combat_attacks=(optional_table("developer/config/combat_config.lua") or {}).attacks,
         combat_features=(optional_table("developer/config/combat_config.lua") or {}).features,
         carry_settings=optional_table("developer/config/carry_settings.lua"),
         hazard_types=optional_table("developer/config/hazard_types.lua"),hazard_return_enabled=effective.hazard_return_enabled,
         chest_inline=chest_inline,grant_env=grant_env,catalogs=catalogs,
+        world_colors=world_colors,color_grant_levels=color_grant_levels,
         usage=require "mvtk.tiled.enum_usage",map_properties=map_properties,
         world_properties=world_properties,world_rooms=world_rooms})
     if not checks_ok then issue("content_checks_failed","developer/tools/content_checks.lua",tostring(check_ds))
     else for _,d in ipairs(check_ds) do diagnostics[#diagnostics+1]=d end end
-    local FlagLedger=require "developer.tools.flag_ledger"
-    local shop_grants={}
-    for catalog_id,catalog in pairs((shops or {}).catalogs or {}) do
-        for _,entry in ipairs(catalog.entries or {}) do
-            local set_flags={}
-            if entry.set_flag and entry.set_flag~="" then set_flags[entry.set_flag]=true end
-            shop_grants[#shop_grants+1]={give=entry.gives,set_flags=set_flags,
-                location={file="developer/config/shops.lua",property="catalogs."..catalog_id..".entries."..entry.id}}
-        end
-    end
-    for id,row in pairs(type((achievements or {}).achievements)=="table" and achievements.achievements or {}) do
-        if type(row)=="table" and row.reward then
-            shop_grants[#shop_grants+1]={give=row.reward,once_key="achievement:"..tostring(id),
-                location={file="developer/config/achievements.lua",property=tostring(id)..".reward"}}
-        end
-    end
-    for id,row in pairs(type((quests or {}).quests)=="table" and quests.quests or {}) do
-        if type(row)=="table" then
-            shop_grants[#shop_grants+1]={give=row.rewards or {},once_key="quest:"..tostring(id),
-                location={file="developer/config/quests.lua",property="quests."..tostring(id)..".rewards"}}
-        end
-    end
-    for id,row in pairs(type((countdowns or {}).countdowns)=="table" and countdowns.countdowns or {}) do
-        if type(row)=="table" and type(row.reward)=="string" and row.reward:find("%S") then
-            shop_grants[#shop_grants+1]={give=row.reward,once_key="countdown:"..tostring(id),
-                location={file="developer/config/countdowns.lua",property="countdowns."..tostring(id)..".reward"}}
-        end
-    end
-    for _,d in ipairs(FlagLedger.check(index,{abilities=abilities,dialogues=dialogues,dialogue_origin=dialogue_origin,bosses=bosses,shops=shops,grants=shop_grants,achievements=achievements,quests=quests,goals=goals,countdowns=countdowns,crafting=crafting,extras=extras,
-        cutscene_settings=cutscene_settings,cutscenes=cutscenes, leveling=leveling,
-        completion=loaded and ending or nil, tutorials=optional_table("developer/config/tutorial_popups.lua"),
-        map_icons=map_icons,biomes=optional_table("developer/config/biomes.lua"),map_properties=map_properties,
-        secrets=optional_table("developer/config/secret_rooms.lua"),npc_types=optional_table("developer/config/npc_types.lua"),
-        collectible_types=optional_table("developer/config/collectible_types.lua")},
-        optional_table("developer/config/world_lint.lua"))) do diagnostics[#diagnostics+1]=d end
+    for _,d in ipairs(flag_ds) do diagnostics[#diagnostics+1]=d end
     local summary=Relationships.summary(diagnostics)
     local report={ok=summary.errors==0,index=index,diagnostics=diagnostics,summary=summary,sources=sources,source_complete=source_complete,
         ending=loaded and ending or nil,configs={player=effective.player,abilities=abilities and abilities.abilities,dialogues=dialogues,arenas=arenas,bosses=bosses,cutscenes=cutscenes,videos=videos,cutscene_settings=cutscene_settings,default_bindings=default_bindings}}

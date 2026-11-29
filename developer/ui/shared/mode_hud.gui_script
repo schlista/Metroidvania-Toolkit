@@ -13,7 +13,15 @@ local AbilityConfig = require "developer.config.abilities"
 -- HUD with visual GUI nodes that developers can edit in the Defold IDE
 
 local Inv = require "mvtk.core.inventory"
-local FlagsOk, Flags = pcall(require, 'mvtk.core.flags')
+local FLAGS_MODULE = "mvtk.core.flags"
+local loaded_flags
+local function flag_store()
+    if not loaded_flags then
+        local ok, store = pcall(require, FLAGS_MODULE)
+        if ok and type(store) == "table" and store.revision and store.has then loaded_flags = store end
+    end
+    return loaded_flags
+end
 local MSG_MENU_SHOW = hash("menu_show")
 local MSG_MENU_BACK = hash("back_to_menu")
 
@@ -273,11 +281,12 @@ end
 
 local function refresh_abilities(self, force)
     if not self.abilities then return end
-    local revision = FlagsOk and Flags and Flags.revision() or nil
+    local Flags = loaded_flags or flag_store()
+    local revision = Flags and Flags.revision() or nil
     if not force and self._abilities_revision == revision then return end
     self._abilities_revision = revision
     local entries = HudAbilities.list(AbilityConfig.abilities, function(id)
-        return FlagsOk and Flags and Flags.has(id)
+        return Flags and Flags.has(id)
     end)
     local labels = HudAbilities.text(entries, DisplayText)
     gui.set_text(self.abilities, labels ~= "" and DisplayText.ui("hud.abilities", {labels=labels}) or "")
@@ -441,26 +450,34 @@ local function update_bar(self, key, value, maximum, name)
     gui.set_size(n,vmath.vector3((Theme.sizes[name.."_bar_width"]-Theme.sizes.bar_border*2)*fraction,
         Theme.sizes[name.."_bar_height"]-Theme.sizes.bar_border*2,0))
 end
+local prompt_text_options = {missing_ui = ""}
+local function prompt_label(label)
+    return MenuText.render(label, DisplayText, prompt_text_options)
+end
+
 local function interact_text(label)
     if not label or label == "" then return "" end
-    local text = MenuText.render(label, DisplayText)
+    local text = prompt_label(label)
     if text == "" then return "" end
     return DisplayText.ui("hud.interact", {button=InputPrompts.action_label("interact", { device = "active" }),
-        label=text})
+        label=text}, prompt_text_options)
 end
 
 local function render_interact_hint(self)
     if not self.interact_hint then return end
     local text, alpha = "", 0
     if self._interact_show_used and (self.interact_flash_t or 0) > 0 then
-        text = DisplayText.ui("hud.used", {label=MenuText.render(self._used_source, DisplayText)})
-        alpha = math.min(1, self.interact_flash_t * 4)
+        local label = prompt_label(self._used_source)
+        if label ~= "" then
+            text = DisplayText.ui("hud.used", {label=label}, prompt_text_options)
+            alpha = text ~= "" and math.min(1, self.interact_flash_t * 4) or 0
+        end
     elseif self._gate_hint_text and self._gate_hint_text ~= "" then
         local candidate, gate = self._interact_candidate_url, self._gate_hint_sender
         if self._interact_candidate_active and candidate and gate
             and candidate.socket==gate.socket and candidate.path==gate.path then
             text = interact_text(self._gate_hint_text)
-        else text = MenuText.render(self._gate_hint_text, DisplayText) end
+        else text = prompt_label(self._gate_hint_text) end
         alpha = text ~= "" and 1 or 0
     elseif self._interact_candidate_active then
         text = interact_text(self._interact_hint_hold)
@@ -664,7 +681,7 @@ function on_message(self, message_id, message, sender)
         self._interact_candidate_url = message.candidate_url
         self._interact_candidate_active = message.active
         if self._interact_candidate_active == nil then
-            self._interact_candidate_active = MenuText.render(self._interact_hint_hold, DisplayText) ~= ""
+            self._interact_candidate_active = prompt_label(self._interact_hint_hold) ~= ""
         end
         render_interact_hint(self)
     elseif message_id == hash("hud_interact") and message and self.interact_hint then
@@ -675,7 +692,7 @@ function on_message(self, message_id, message, sender)
             return
         end
         local label = message.label or ""
-        if MenuText.render(label, DisplayText) ~= "" then
+        if prompt_label(label) ~= "" then
             self._used_source = label
             self._interact_show_used = true
             self.interact_flash_t = 0.6

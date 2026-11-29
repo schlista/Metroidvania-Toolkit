@@ -42,11 +42,17 @@ function M.ensure(store, name, w, h, spec)
     return handle
 end
 
-function M.composite(predicate, material, sampler, handle, constants)
+function M.composite(predicate, material, sampler, handle, constants, options)
     render.enable_material(material)
     render.enable_texture(sampler, handle, graphics.BUFFER_TYPE_COLOR0_BIT)
     -- render.draw raises on an explicit nil second argument, whatever its message says.
-    if constants then render.draw(predicate, { constants = constants }) else render.draw(predicate) end
+    if constants then
+        options = options or {}
+        options.constants = constants
+        render.draw(predicate, options)
+    else
+        render.draw(predicate)
+    end
     render.disable_texture(sampler)
     render.disable_material()
 end

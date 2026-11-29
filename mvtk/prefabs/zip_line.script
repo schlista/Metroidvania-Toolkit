@@ -1,6 +1,7 @@
 local PU = require "mvtk.prefabs.prefab_utils"
 local Pause = require "mvtk.core.pause"
 local Paths = require "mvtk.player.zipline_paths"
+local Detection = require "mvtk.enemies.detection"
 
 go.property("zip_id", "")
 go.property("room_id", "")
@@ -36,7 +37,30 @@ local function start(self)
     msg.post(player,"zipline_start",message)
     return true
 end
-function init(self) PU.register_interaction({text=self.label},self.range,nil,nil,true) end
+-- The ride always boards at the cable's first point (zipline_ride.lua start).
+-- The prompt's range is measured from there to the nearest point of the hero's
+-- body (his published hurtbox, which a fitted Spine hero's reaches up to his
+-- raised hands), not from this object to his root, so a tall hero standing under
+-- the cable's start is in range. The interaction manager compares the returned
+-- point with the hero's root.
+local function boarding_point(self)
+    return function(url)
+        local origin = go.get_world_position(url)
+        local x, y = (self.path_points or ""):match("^%s*([^,;]+),([^;]+)")
+        x, y = tonumber(x), tonumber(y)
+        if not (x and y) then return origin end
+        local bx, by = origin.x + x, origin.y + y
+        local body = Detection.get_player_body()
+        if not body then return vmath.vector3(bx, by, origin.z) end
+        local cx = math.max(body.x - body.half_w, math.min(bx, body.x + body.half_w))
+        local cy = math.max(body.y - body.half_h, math.min(by, body.y + body.half_h))
+        return vmath.vector3(body.root_x + bx - cx, body.root_y + by - cy, origin.z)
+    end
+end
+function init(self)
+    PU.register_interaction({text=self.label},self.range,nil,nil,true)
+    PU.update_interaction({position_fn=boarding_point(self)})
+end
 function final(self)
     PU.unregister_interaction()
     if self.path_key then Paths.remove(self.path_key) end
